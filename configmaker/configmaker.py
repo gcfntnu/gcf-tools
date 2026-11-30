@@ -32,6 +32,7 @@ if __name__ == "__main__":
     # remove both locations so configmaker.py cannot shadow the package.
     script_dirs = {Path(__file__).resolve().parent, Path(sys.argv[0]).resolve().parent}
     sys.path[:] = [p for p in sys.path if Path(p or os.curdir).resolve() not in script_dirs]
+from configmaker.project_config import merge_settings
 from configmaker.libprep import LibprepConfig, LibprepConfigError, find_read_geometry, validate_read_geometry
 from configmaker.validation import (validate_inputs, ValidationResult, InputValidationError,
                                    parse_samplesheet, parse_submission_form, VALIDATOR_VERSION)
@@ -567,6 +568,12 @@ def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptor
         config['wells'] = {}
         for k,v in demux_df.to_dict(orient="index").items():
             config['wells'][v['Sample_ID']] = v
+
+    if validation is not None and len(project_ids) == 1:
+        project = project_ids[0]
+        if project in validation.project_notes:
+            config["project_notes"] = validation.project_notes[project]
+        merge_settings(config, validation.project_settings.get(project, {}))
 
     if write_yaml:
         yaml.safe_dump(config, args.output)

@@ -189,7 +189,18 @@ def test_config_preview_matches_real_project_initialization(example):
     source, work = example
     run = source / RUN
     sheet = run / "SampleSheet.csv"
+    from configmaker.project_config import custom_config_rows
+
+    notes = 'First paragraph — café\n\n[upload:SYN0001] <literal>'
+    form = run / "Sample-Submission-Form.xlsx"
+    book = load_workbook(form)
+    book.create_sheet("Project Notes")["A1"] = notes
+    book.save(form)
     sheet.write_text("[Reads]\n75\n150\n" + sheet.read_text())
+    with sheet.open("a", newline="") as stream:
+        csv.writer(stream).writerows(custom_config_rows(PROJECT,
+            'quant: {method: custom}\nfuture: {values: [1, true, "007", "a,b"]}'))
+
     fixture = preview_project_config(PROJECT, sheet, run / "Sample-Submission-Form.xlsx",
                                      libprep_config=work / "src/gcf-workflows/libprep.config")
     assert fixture["status"] == "generated", fixture
@@ -197,8 +208,11 @@ def test_config_preview_matches_real_project_initialization(example):
     result = cli(source, work)
     assert result.returncode == 0, result.stderr
     actual = yaml.safe_load((work / "config.yaml").read_text())
-    for key in ("project_id", "read_geometry", "workflow", "organism", "filter", "libprep_selection"):
+    for key in ("project_id", "read_geometry", "workflow", "organism", "filter", "libprep_selection", "quant", "future", "project_notes"):
         assert before[key] == actual[key]
+    assert actual["quant"]["method"] == "custom" and "batch" in actual["quant"]
+    assert actual["future"] == {"values": [1, True, "007", "a,b"]}
+    assert actual["project_notes"] == notes
     for sid, sample in before["samples"].items():
         assert sample.items() <= actual["samples"][sid].items()
 

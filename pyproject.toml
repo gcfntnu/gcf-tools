@@ -31,5 +31,5 @@ include-package-data = false
 version = {attr = "configmaker.__version__"}
 
 [tool.setuptools.package-data]
-configmaker = ["tenx_indexes.json"]
+configmaker = ["tenx_indexes.json", "project-config-policy.json"]
 descriptors = ["*.yaml", "*.pkl", "*.json"]

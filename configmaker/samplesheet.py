@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from configmaker.project_config import ProjectConfigError, read_custom_config
 from configmaker.indexes import IndexNormalizationError, load_catalogue, normalize_indexes, normalize_rows
 from configmaker.validation import ValidationResult, parse_samplesheet
 
@@ -19,7 +20,7 @@ SHEET_API_VERSION = 1
 _PROFILES = ("metadata", "portable-converter")
 _DATA = ("data", "bclconvert_data")
 _KEY_VALUE = ("header", "settings", "bclconvert_settings", "customoptions")
-_KNOWN_SECTIONS = _DATA + _KEY_VALUE + ("reads",)
+_KNOWN_SECTIONS = _DATA + _KEY_VALUE + ("reads", "customconfig")
 _RESERVED_OPTIONS = {key.casefold(): key for key in (
     "Organism", "Libprep", "User", "SensitiveData", "Priority", "InitialHold",
     "Index2Orientation", "Demultiplexer", "DemultiplexingPass", "Adapter", "AdapterRead2",
@@ -375,6 +376,13 @@ def _validate(content, source, result):
                 if parsed is not None and result.profile == "portable-converter":
                     _portable(parsed, source, result)
     records = parsed["records"] if parsed is not None else []
+    for section in result.document["sections"]:
+        if section["name"].lower() == "customconfig" and parsed is not None:
+            config_rows = [row["cells"] for row in section["rows"] if any(c.strip() for c in row["cells"])]
+            try:
+                read_custom_config(config_rows, {row["Sample_Project"] for row in records})
+            except ProjectConfigError as error:
+                result.add("error", "config.invalid", str(error), file=source, project_id=error.project, column=error.path or "CustomConfig")
     result.summary = dict(data_row_count=len(rows), sample_count=len({row["Sample_ID"] for row in records}),
                           project_ids=list(dict.fromkeys(row["Sample_Project"] for row in records)),
                           assignment_count=len(result.assignments), validation_complete=result.ok,

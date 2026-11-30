@@ -7,6 +7,7 @@ from configmaker.validation import _read, validate_inputs
 
 from configmaker.configmaker import (apply_workflow_selection, create_default_config,
                                     merge_samples_with_submission_form, resolve_project_organism)
+from configmaker.project_config import settings
 from configmaker.libprep import LibprepConfig
 from configmaker.project_pairs import (PhysicalGeometryRequired, derive_project_geometry,
                                       validate_project_workbook)
@@ -19,6 +20,8 @@ def preview_project_config(project_id, samplesheet, workbook, *, libprep_config,
     report = validated.to_dict()
     report.update(kind="config_preview", preview_api_version=1, status="invalid", yaml=None,
                   runtime_inputs=["FASTQ paths and checksums", "observed run and instrument metadata"])
+    report["overrides"] = [{"path": ".".join(path), "value": value}
+                           for path, value in settings(validated.project_settings.get(project_id, {}))]
     if not validated.ok:
         return report
     try:
