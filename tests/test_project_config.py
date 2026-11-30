@@ -17,6 +17,7 @@ from test_validation import customer_row, submission_form
     ("docker: {unknown: image}", "docker.unknown"), ("ext_dir: here", "ext_dir"),
     ("quant: {method: [a]}", "quant.method"), ("db: {reference_db: {new: 5}}", "db.reference_db"),
     ("new: {x: 1, x: 2}", "new.x"), ("[1]", ""), ("one: 1\n---\ntwo: 2", ""),
+    ("x: !!bool bogus", "x"), ("? !!str [a, b]\n: value", ""),
     ("x: &a [*a]", ""), ("x: !!timestamp 2024-10-01", "x"),
 ])
 def test_invalid_mapping_identifies_project_and_path(content, path):

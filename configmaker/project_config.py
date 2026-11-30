@@ -18,7 +18,9 @@ _GENERATED = {
     "experiment_title", "experiment_summary", "experiment_principal_inverstigator",
     "experiment_contributor", "quant.batch.name",
 }
-_PROTECTED = {tuple(name.split(".")) for name in _GENERATED | set(_policy["leaves"]) | set(_policy["branches"])}
+_PROTECTED = tuple(sorted(tuple(name.split(".")) for name in
+                          _GENERATED | set(_policy["leaves"]) | set(_policy["branches"])))
+_SCALAR_TAGS = {"tag:yaml.org,2002:" + name for name in ("str", "bool", "int", "float", "null")}
 
 
 class ProjectConfigError(ValueError):
@@ -41,7 +43,8 @@ def parse_project_yaml(project, content):
         if isinstance(node, yaml.MappingNode) and node.tag == "tag:yaml.org,2002:map":
             mapping = {}
             for key_node, value_node in node.value:
-                if key_node.tag != "tag:yaml.org,2002:str" or not key_node.value:
+                if (not isinstance(key_node, yaml.ScalarNode) or
+                        key_node.tag != "tag:yaml.org,2002:str" or not key_node.value):
                     raise ProjectConfigError(project, path, "Mapping keys must be nonempty strings.")
                 key = key_node.value
                 if key in mapping:
@@ -50,8 +53,11 @@ def parse_project_yaml(project, content):
             return mapping
         if isinstance(node, yaml.SequenceNode) and node.tag == "tag:yaml.org,2002:seq":
             return [decode(child, path + (str(i),)) for i, child in enumerate(node.value)]
-        if isinstance(node, yaml.ScalarNode):
-            value = loader.construct_object(node)
+        if isinstance(node, yaml.ScalarNode) and node.tag in _SCALAR_TAGS:
+            try:
+                value = loader.construct_object(node)
+            except (ValueError, KeyError, OverflowError, IndexError) as error:
+                raise ProjectConfigError(project, path, "Invalid YAML scalar value.") from error
             if value is None or type(value) in (str, bool, int) or (type(value) is float and math.isfinite(value)):
                 return value
         raise ProjectConfigError(project, path, "Use text, numbers, booleans, null, lists or mappings.")
@@ -71,11 +77,13 @@ def parse_project_yaml(project, content):
         raise ProjectConfigError(project, (), str(error)) from error
 
     for path, value in settings(mapping, include_mappings=True):
-        for protected in sorted(_PROTECTED):
-            if isinstance(value, dict) and value:
-                continue  # Its leaves identify the precise supplied path.
-            if path[:len(protected)] == protected or (protected[:len(path)] == path and not isinstance(value, dict)):
-                raise ProjectConfigError(project, path, "Protected configuration path {}.".format(".".join(protected)))
+        # Check writes at their terminal path so docker.image reports the uploaded child.
+        if not isinstance(value, dict) or not value:
+            for protected in _PROTECTED:
+                under_protection = path[:len(protected)] == protected
+                erases_child = not isinstance(value, dict) and protected[:len(path)] == path
+                if under_protection or erases_child:
+                    raise ProjectConfigError(project, path, "Protected configuration path {}.".format(".".join(protected)))
         if path in (("quant", "method"), ("db", "reference_db")) and not isinstance(value, str):
             raise ProjectConfigError(project, path, "Expected a text selection.")
         if path == ("filter", "subsample_fastq") and value != "skip" and not (

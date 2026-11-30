@@ -8,6 +8,7 @@ import copy
 import csv
 import hashlib
 import io
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -429,7 +430,8 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
                 result.sheets.append(sheet)
                 if sheet["attachment"] is not None:
                     owner, values = sheet["attachment"]
-                    if owner in result.project_settings and result.project_settings[owner] != values:
+                    previous = result.project_settings.get(owner)
+                    if previous is not None and json.dumps(previous, sort_keys=True) != json.dumps(values, sort_keys=True):
                         result.add("error", "config.conflict", "Different attachments for project {}.".format(owner), file=path, project_id=owner)
                     result.project_settings[owner] = values
                 for key in set(result.custom_options) & set(sheet["options"]):
@@ -453,6 +455,11 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
             # A1 of a workbook that actually describes several projects.
             ids = set(form["data"]["Sample_ID"])
             owners = {row["Sample_Project"] for sheet in result.sheets for row in sheet["records"] if row["Sample_ID"] in ids}
+            if "Project_ID" in form["data"]:
+                matched = {r["Sample_ID"] for sheet in result.sheets for r in sheet["records"]}
+                for value in form["data"].loc[form["data"]["Sample_ID"].isin(matched), "Project_ID"]:
+                    if not _blank(value):
+                        owners.update(str(value).split(","))
             context = dict(file=form["path"], worksheet="Project Notes", column="A1")
             if len(owners) != 1:
                 result.add("error", "notes.ambiguous", "Project Notes!A1 needs one owning project. Supply a project-specific workbook for {}.".format(", ".join(sorted(owners)) or "unmatched samples"), **context)
