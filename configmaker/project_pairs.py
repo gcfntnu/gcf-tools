@@ -301,7 +301,7 @@ def _strict_workbook(result, findings, project_id):
 
 def validate_project_workbook(project_id, samplesheet, workbook):
     """Strict one-project intake independent of workbook filenames."""
-    result = validate_inputs([samplesheet], [workbook])
+    result = validate_inputs([samplesheet], [] if workbook is None else [workbook], require_workbook=workbook is not None)
     for sheet in result.sheets:
         _strict_project(result, sheet, project_id)
     _strict_workbook(result, list(result.findings), project_id)

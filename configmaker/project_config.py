@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+import re
 from pathlib import Path
 
 import yaml
@@ -13,7 +14,7 @@ _GENERATED = {
     "project_id", "src_project_id", "project_notes", "samples", "wells", "descriptors",
     "metadata_inputs", "samplesheet_options", "organism_inventory", "libprep_selection",
     "machine", "organism", "multiple_flowcells", "read_geometry", "run_read_geometry",
-    "libprepkit", "libprep_name", "workflow", "reads", "read_orientation", "delta_readlen",
+    "libprepkit", "libprep_name", "reads", "read_orientation", "delta_readlen",
     "library_layout", "library_selection", "library_source", "library_strategy", "library_strand",
     "experiment_title", "experiment_summary", "experiment_principal_inverstigator",
     "experiment_contributor", "quant.batch.name",
@@ -84,6 +85,8 @@ def parse_project_yaml(project, content):
                 erases_child = not isinstance(value, dict) and protected[:len(path)] == path
                 if under_protection or erases_child:
                     raise ProjectConfigError(project, path, "Protected configuration path {}.".format(".".join(protected)))
+        if path == ("workflow",) and not (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", value)):
+            raise ProjectConfigError(project, path, "Expected a workflow name, such as metagenome.")
         if path in (("quant", "method"), ("db", "reference_db")) and not isinstance(value, str):
             raise ProjectConfigError(project, path, "Expected a text selection.")
         if path == ("filter", "subsample_fastq") and value != "skip" and not (
@@ -91,6 +94,18 @@ def parse_project_yaml(project, content):
         ):
             raise ProjectConfigError(project, path, "Expected skip or a positive subsample size.")
     return mapping
+
+
+def read_override_argument(project, argument):
+    """Accept a YAML mapping or a file path from a repeatable CLI option."""
+    # Recognize inline mappings before treating the argument as a filename.
+    inline = "\n" in argument or argument.lstrip().startswith(("{", "---", "#")) or re.search(r":(?:\s|$)", argument)
+    if inline:
+        return parse_project_yaml(project, argument)
+    try:
+        return parse_project_yaml(project, Path(argument).read_bytes())
+    except OSError as error:
+        raise ProjectConfigError(project, (), "Cannot read override file {!r}: {}".format(argument, error.strerror)) from error
 
 
 def settings(mapping, prefix=(), *, include_mappings=False):

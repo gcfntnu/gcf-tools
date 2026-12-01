@@ -514,3 +514,21 @@ attachment names its owner explicitly. Nonempty workbook notes require the
 matched workbook samples to identify a single project before any selection.
 Use separate workbooks if notes would have ambiguous ownership. Conflicting
 attachments or notes for the same project across runs require reconciliation.
+
+The saved-project preview also accepts a missing workbook. It uses SampleSheet
+sample identities and includes the kit defaults and project overrides. Workbook
+metadata and notes become available once a matching workbook is supplied.
+Ordinary project initialization still requires the submission form.
+
+For manual initialization, repeat `--config-override FILE_OR_YAML` for each
+YAML file or inline mapping, for example
+`--config-override project.yaml --config-override '{db: {reference_db: langmead}}'`.
+Each argument applies to the config being generated. Kit defaults are lowest
+priority, followed by the embedded project mapping, then CLI arguments in order.
+All layers use the same path protections and recursive merge.
+
+A project may override the analysis workflow with e.g. `workflow: metagenome`.
+The effective workflow names the generated Snakefile include and PEP workflow.
+The original kit entry and its default workflow remain in `libprep_selection`.
+Choose reference settings explicitly when the kit defaults do not suit the new
+workflow. The workflow handles database compatibility during execution.

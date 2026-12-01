@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 
 import oyaml as yaml
+import pandas as pd
 
 from configmaker.validation import _read, validate_inputs
 
@@ -13,15 +14,19 @@ from configmaker.project_pairs import (PhysicalGeometryRequired, derive_project_
                                       validate_project_workbook)
 
 
-def preview_project_config(project_id, samplesheet, workbook, *, libprep_config, run_info=None, machine=None, shared_sheet=False):
+def preview_project_config(project_id, samplesheet, workbook=None, *, libprep_config, run_info=None, machine=None, shared_sheet=False):
     """Return a JSON-compatible result; only a generated result contains YAML."""
-    validated = (validate_inputs([samplesheet], [workbook], project_ids=[project_id]) if shared_sheet
-                 else validate_project_workbook(project_id, samplesheet, workbook))
+    if shared_sheet:
+        forms = [] if workbook is None else [workbook]
+        validated = validate_inputs([samplesheet], forms, project_ids=[project_id], require_workbook=workbook is not None)
+    else:
+        validated = validate_project_workbook(project_id, samplesheet, workbook)
     report = validated.to_dict()
     report.update(kind="config_preview", preview_api_version=1, status="invalid", yaml=None,
                   runtime_inputs=["FASTQ paths and checksums", "observed run and instrument metadata"])
+    overrides = validated.project_settings.get(project_id, {})
     report["overrides"] = [{"path": ".".join(path), "value": value}
-                           for path, value in settings(validated.project_settings.get(project_id, {}))]
+                           for path, value in settings(overrides)]
     if not validated.ok:
         return report
     try:
@@ -45,12 +50,16 @@ def preview_project_config(project_id, samplesheet, workbook, *, libprep_config,
                                libkit=None, libprep_config=snapshot.source, organism=options.get("Organism"),
                                machine=machine, keep_batch=False, subsample=None, PI="NA",
                                contributor=None, title=None, summary="NA")
-        resolve_project_organism(args, options, lambda: reads, snapshot=snapshot)
+        resolve_project_organism(args, options, lambda: reads, snapshot=snapshot, overrides=[overrides])
         samples = {item["sample_id"]: {"Sample_ID": item["sample_id"], "Project_ID": project_id}
                    for item in validated.summary["planned_samples"]}
-        merged, descriptors = merge_samples_with_submission_form(samples, args)
+        if workbook is None:
+            merged = pd.DataFrame.from_dict(samples, orient="index")
+            descriptors = {}
+        else:
+            merged, descriptors = merge_samples_with_submission_form(samples, args)
         config = create_default_config(merged, options, args, descriptors=descriptors, planned_reads=reads)
-        apply_workflow_selection(config, selection)
+        apply_workflow_selection(config, selection, [overrides])
         report.update(yaml=yaml.safe_dump(config), status="generated")
     except PhysicalGeometryRequired as error:
         report.update(status="needs_input", missing=str(error))

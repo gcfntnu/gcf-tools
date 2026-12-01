@@ -405,7 +405,7 @@ def _batch(path):
     return Path(path).parent.name.split("_")[-1]
 
 
-def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch=False, *, libkit=None):
+def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch=False, *, libkit=None, require_workbook=True):
     """Validate input paths, returning all independent metadata findings.
 
     Cross-file repeated IDs intentionally merge; later forms override metadata
@@ -420,7 +420,7 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
     selected = set(_paths(project_ids)) if project_ids is not None else None
     if not samplesheets:
         result.add("error", "input.missing_samplesheet", "No SampleSheet inputs were supplied.")
-    if not submission_forms:
+    if require_workbook and not submission_forms:
         result.add("error", "input.missing_submission_form", "No submission-form inputs were supplied.")
     for path in samplesheets:
         path, content = _read(path, "samplesheet", result)

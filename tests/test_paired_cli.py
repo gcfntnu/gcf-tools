@@ -78,9 +78,9 @@ def example(tmp_path):
     return source, work
 
 
-def cli(source, work):
+def cli(source, work, *extra):
     command = [str(Path(sys.executable).parent / "configmaker.py"), str(source / RUN),
-               "--project-id", PROJECT]
+               "--project-id", PROJECT, *extra]
     result = subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=30)
     # Retain diagnostics outside the output tree, including failed examples.
     (work.parent / "cli-transcript.txt").write_text(result.stdout + result.stderr)
@@ -326,3 +326,35 @@ def test_expanded_bcl_convert_files_remain_one_logical_sample_in_config_and_pep(
     with (work / 'pep/subsample_table.csv').open() as handle:
         rows = list(csv.DictReader(handle))
     assert sum(row['sample_name'] == '001' for row in rows) == 4
+
+
+def test_project_workflow_and_command_line_overrides(example):
+    from configmaker.project_config import custom_config_rows
+    from configmaker.preview import preview_project_config
+
+    source, work = example
+    run = source / RUN
+    sheet = run / "SampleSheet.csv"
+    sheet.write_text("[Reads]\n75\n150\n" + sheet.read_text())
+    with sheet.open("a", newline="") as out:
+        csv.writer(out).writerows(custom_config_rows(PROJECT, "workflow: metagenome\nnew: {a: sheet, labels: [sheet]}"))
+    report = preview_project_config(PROJECT, sheet, libprep_config=work / "src/gcf-workflows/libprep.config")
+    assert report["status"] == "generated", report
+    preview = yaml.safe_load(report["yaml"])
+    assert preview["workflow"] == "metagenome" and preview["libprep_selection"]["workflow"] == "rnaseq"
+    assert set(preview["samples"]) == set(SAMPLES)
+    assert "project_notes" not in preview
+    assert all("External_ID" not in sample for sample in preview["samples"].values())
+    overrides = work / "manual settings.yaml"
+    overrides.write_text("workflow: default\nnew: {a: file, b: file, labels: [one, two]}\n")
+    result = cli(source, work, "--config-override", str(overrides),
+                 "--config-override", "{new: {b: inline, labels: [last]}}")
+    assert result.returncode == 0, result.stderr
+    actual = yaml.safe_load((work / "config.yaml").read_text())
+    assert actual["workflow"] == yaml.safe_load((work / "pep/pep_config.yaml").read_text())["workflow"] == "default"
+    assert "src/gcf-workflows/default/default.smk" in (work / "Snakefile").read_text()
+    assert actual["libprep_selection"]["workflow"] == "rnaseq"
+    assert actual["new"] == {"a": "file", "b": "inline", "labels": ["last"]}
+    assert actual.get("db") == preview.get("db")
+    failed = cli(source, work, "--config-override", "project_id: NO")
+    assert failed.returncode and "Protected configuration path" in failed.stderr
