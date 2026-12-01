@@ -485,3 +485,50 @@ FASTQ discovery, observed run attributes, checksums and real processing remain
 runtime work. Preview writes no files or workflow checkout.
 
 User-facing findings refer to each sample submission form as an SSF. A missing match identifies the sample from the sheet. Machine-readable finding codes and worksheet locations are retained.
+
+## Project configuration and notes
+
+In `[CustomConfig]` one CSV record has exactly two cells, the exact
+`Sample_Project` and one YAML mapping. Use
+`csv.writer(stream).writerows(custom_config_rows(project, yaml_bytes))` from
+`configmaker.project_config` with a stream opened with `newline=''`.
+The CSV writer quotes embedded commas, quotes and newlines. Repeated sections,
+records, YAML keys or documents, unknown project IDs and protected writes fail
+intake. String keys and ordinary YAML data values are supported. Quote text
+that resembles a number, date or boolean. Use explicit values in place of YAML
+aliases. CustomOptions retains its existing scheduling and metadata semantics.
+
+Mappings merge recursively, lists replace, and supplied scientific settings
+win over kit defaults at their normal project config paths. New scientific
+keys are accepted. The validator protects identities, sample/workbook metadata,
+read geometry, kit selection, diagnostics and the generated batch column.
+The packaged workflow policy is a byte copy of
+[`project-config-policy.json` at the reviewed revision](https://github.com/gcfntnu/gcf-workflows/blob/1365415/project-config-policy.json).
+Update that resource when adopting a changed workflow policy.
+Both pre-run preview and installed ConfigMaker use this reader and merge.
+
+A submission workbook can carry a single text cell in `Project Notes!A1`.
+A missing worksheet or empty cell omits `project_notes` from the config.
+Text, blank lines, Unicode and tags are preserved. On a shared sheet the
+attachment names its owner explicitly. Nonempty workbook notes require the
+matched workbook samples to identify a single project before any selection.
+Use separate workbooks if notes would have ambiguous ownership. Conflicting
+attachments or notes for the same project across runs require reconciliation.
+
+The saved-project preview also accepts a missing workbook. It uses SampleSheet
+sample identities and includes the kit defaults and project overrides. Workbook
+metadata and notes become available once a matching workbook is supplied.
+Ordinary project initialization still requires the submission form.
+
+For manual initialization, repeat `--config-override FILE_OR_YAML` for each
+YAML file or inline mapping, for example
+`--config-override project.yaml --config-override '{db: {reference_db: langmead}}'`.
+Each argument applies to the config being generated. Kit defaults are lowest
+priority, followed by the embedded project mapping, then CLI arguments in order.
+All layers use the same path protections and recursive merge.
+
+A project may override the analysis workflow with e.g. `workflow: metagenome`.
+The effective workflow names the generated Snakefile include and PEP workflow.
+The original kit entry and its default workflow remain in `libprep_selection`.
+Choose reference settings explicitly when the kit defaults do not suit the new
+workflow. The workflow handles database compatibility during execution.
