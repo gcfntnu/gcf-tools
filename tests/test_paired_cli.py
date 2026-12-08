@@ -376,10 +376,16 @@ def test_shared_sheet_override_reaches_each_generated_project(example):
     book = load_workbook(form)
     book["Sample-Submission-Form"]["D18"] = other
     book.save(form)
+    sheet = sheet.rename(run / f"SampleSheet_{PROJECT}_{other}.csv")
+    form = form.rename(run / f"{PROJECT}_{other}_Sample-Submission-Form.xlsx")
     (run / other).mkdir()
     for fastq in (run / PROJECT).glob("CTRL_*.fastq.gz"):
         fastq.rename(run / other / fastq.name)
     for project, work, samples in ((PROJECT, first, {"001", "001A"}), (other, second, {"CTRL"})):
+        if project == other:
+            # BFQ can retain the original uploads alongside its canonical working copies.
+            shutil.copyfile(sheet, run / "SampleSheet.csv")
+            shutil.copyfile(form, run / "Sample-Submission-Form.xlsx")
         preview = preview_project_config(project, sheet, form, shared_sheet=True,
                                          libprep_config=work / "src/gcf-workflows/libprep.config")
         assert preview["status"] == "generated", preview

@@ -75,14 +75,6 @@ def filename_project_keys(path):
     return list(dict.fromkeys(_PROJECT.findall(Path(path).name)))
 
 
-def _filename_key(path, result):
-    keys = filename_project_keys(path)
-    if len(keys) > 1:
-        result.add("error", "pair.ambiguous_filename", "Filename names multiple GCF projects; use one GCF-YYYY-NNN key.",
-                   file=path, details={"project_ids": keys})
-    return keys[0] if len(keys) == 1 else None
-
-
 def resolve_project_pairs(samplesheets, submission_forms):
     """Read/hash and pair filenames deterministically, suppressing exact sheets.
 
@@ -97,7 +89,8 @@ def resolve_project_pairs(samplesheets, submission_forms):
         for value in sorted({str(Path(p).expanduser().absolute()) for p in _paths(paths)}):
             path, content = _read(value, kind, result)
             if content is not None:
-                items.append(dict(path=path, key=_filename_key(path, result),
+                keys = filename_project_keys(path)
+                items.append(dict(path=path, keys=keys, key=keys[0] if len(keys) == 1 else None,
                                   sha256=hashlib.sha256(content).hexdigest()))
     if not sheet_items:
         result.add("error", "input.missing_samplesheet", "No readable SampleSheet inputs were supplied.")
@@ -126,10 +119,17 @@ def resolve_project_pairs(samplesheets, submission_forms):
         sheet, form = effective[0], form_items[0]
         # A sole historical pair need not have matching naming conventions.
         # Explicitly contradictory project keys are still actionable errors.
-        if sheet["key"] is None or form["key"] is None or sheet["key"] == form["key"]:
+        # A shared sheet exported by the cleaner lists all of its projects
+        # in the filename. Its matching workbook may name the same set or be generic.
+        declared = {frozenset(item["keys"]) for item in sheet_items + form_items if item["keys"]}
+        if len(declared) <= 1:
             result.mode = "legacy"
             result.pairs.append(ProjectPair(None, sheet["path"], form["path"]))
             return result
+    for item in sheet_items + form_items:
+        if len(item["keys"]) > 1:
+            result.add("error", "pair.ambiguous_filename", "Independent project inputs must name exactly one GCF-YYYY-NNN key.",
+                       file=item["path"], details={"project_ids": item["keys"]})
     if len(effective) != len(form_items):
         result.add("error", "pair.count_mismatch", "After exact-sheet deduplication there must be one sheet and one form per project.",
                    details={"samplesheets": len(effective), "submission_forms": len(form_items)})

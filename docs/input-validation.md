@@ -490,7 +490,7 @@ User-facing findings refer to each sample submission form as an SSF. A missing m
 
 In `[CustomConfig]` one CSV record has exactly one field containing a YAML mapping.
 Every project listed on that sheet receives those settings. For different settings,
-use separate sheets, each with its own CustomOptions and CustomConfig. Use
+use separate sheets, each with its own CustomOptions and CustomConfig. A single shared CSV and SSF may list the same projects in both filenames. Use
 `csv.writer(stream).writerows(custom_config_rows(yaml_bytes))` from
 `configmaker.project_config` with a stream opened with `newline=''`.
 The CSV writer quotes embedded commas, quotes and newlines. Repeated sections,

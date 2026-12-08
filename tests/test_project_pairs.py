@@ -103,6 +103,19 @@ def test_deduplicated_generic_single_pair_keeps_legacy_multi_project_content(tmp
     assert not validated.assignments
 
 
+@pytest.mark.parametrize("form_projects,accepted", [("", True), (B + "_" + A, True), (A + "_" + C, False)])
+def test_sole_shared_sheet_filename_and_workbook(tmp_path, form_projects, accepted):
+    sheet = sample_sheet(tmp_path / f"SampleSheet_{A}_{B}.csv", [["A", A], ["B", B]])
+    form = submission_form(tmp_path / f"{form_projects}_Sample-Submission-Form.xlsx",
+                           [customer_row("A", project=A), customer_row("B", project=B)])
+    result = resolve_project_pairs([sheet], [form])
+    assert result.ok == accepted
+    if accepted:
+        assert result.mode == "legacy"
+    else:
+        assert "pair.ambiguous_filename" in codes(result)
+
+
 def test_wrong_projects_form_cannot_supply_missing_sample(tmp_path):
     sa, fa = pair(tmp_path, A, "A", "AAAAAAAA")
     sb, fb = pair(tmp_path, B, "B", "CCCCCCCC")
