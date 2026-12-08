@@ -1,4 +1,4 @@
-"""Project-scoped YAML attachment and its SampleSheet representation."""
+"""Sheet-wide YAML attachment and its SampleSheet representation."""
 import copy
 import json
 import math
@@ -120,19 +120,17 @@ def settings(mapping, prefix=(), *, include_mappings=False):
             yield path, value
 
 
-def custom_config_rows(project, content):
-    """Rows for csv.writer. Explicit project identity also works on shared sheets."""
-    mapping = parse_project_yaml(project, content)
-    return [["[CustomConfig]"], [project, yaml.safe_dump(mapping, allow_unicode=True, sort_keys=False)]]
+def custom_config_rows(content):
+    """Serialize one SampleSheet-wide YAML mapping as one CSV field."""
+    mapping = parse_project_yaml("SampleSheet", content)
+    return [["[CustomConfig]"], [yaml.safe_dump(mapping, allow_unicode=True, sort_keys=False)]]
 
 
-def read_custom_config(rows, projects):
-    if len(rows) != 1 or len(rows[0]) != 2:
-        raise ProjectConfigError(", ".join(sorted(projects)), (), "Expected one CSV record with project ID and YAML.")
-    project, payload = rows[0]
-    if project not in projects:
-        raise ProjectConfigError(project, (), "Project does not occur in Sample_Project.")
-    return project, parse_project_yaml(project, payload)
+def read_custom_config(rows):
+    if len(rows) != 1 or len(rows[0]) != 1:
+        raise ProjectConfigError("SampleSheet", (), "Expected one CSV record with one YAML field. "
+                                 "Remove the project-ID column or re-export the SampleSheet.")
+    return parse_project_yaml("SampleSheet", rows[0][0])
 
 
 def merge_settings(target, supplied):

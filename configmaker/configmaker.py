@@ -931,7 +931,7 @@ def main(argv=None):
             return 2
         args._validation = validation
         projects = list(dict.fromkeys(args.project_id))
-        overrides = [validation.project_settings.get(projects[0], {})] if len(projects) == 1 else []
+        overrides = [validation.project_settings.get(projects[0], {})] if projects else []
         overrides.extend(read_override_argument(", ".join(projects), arg) for arg in args.config_override)
         samples_df, custom_opts, header = get_project_samples_from_samplesheet(args)
         args.organism = args.organism or custom_opts.get("Organism")

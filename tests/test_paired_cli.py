@@ -198,7 +198,7 @@ def test_config_preview_matches_real_project_initialization(example):
     book.save(form)
     sheet.write_text("[Reads]\n75\n150\n" + sheet.read_text())
     with sheet.open("a", newline="") as stream:
-        csv.writer(stream).writerows(custom_config_rows(PROJECT,
+        csv.writer(stream).writerows(custom_config_rows(
             'quant: {method: custom}\nfuture: {values: [1, true, "007", "a,b"]}'))
 
     fixture = preview_project_config(PROJECT, sheet, run / "Sample-Submission-Form.xlsx",
@@ -337,7 +337,7 @@ def test_project_workflow_and_command_line_overrides(example):
     sheet = run / "SampleSheet.csv"
     sheet.write_text("[Reads]\n75\n150\n" + sheet.read_text())
     with sheet.open("a", newline="") as out:
-        csv.writer(out).writerows(custom_config_rows(PROJECT, "workflow: metagenome\nnew: {a: sheet, labels: [sheet]}"))
+        csv.writer(out).writerows(custom_config_rows("workflow: metagenome\nnew: {a: sheet, labels: [sheet]}"))
     report = preview_project_config(PROJECT, sheet, libprep_config=work / "src/gcf-workflows/libprep.config")
     assert report["status"] == "generated", report
     preview = yaml.safe_load(report["yaml"])
@@ -358,3 +358,34 @@ def test_project_workflow_and_command_line_overrides(example):
     assert actual.get("db") == preview.get("db")
     failed = cli(source, work, "--config-override", "project_id: NO")
     assert failed.returncode and "Protected configuration path" in failed.stderr
+
+
+def test_shared_sheet_override_reaches_each_generated_project(example):
+    from configmaker.preview import preview_project_config
+    from configmaker.project_config import custom_config_rows
+    source, first = example
+    second = first.parent / "second"
+    shutil.copytree(first, second)
+    run = source / RUN
+    other = "GCF-2099-002"
+    sheet = run / "SampleSheet.csv"
+    sheet.write_text("[Reads]\n75\n150\n" + sheet.read_text().replace("CTRL," + PROJECT, "CTRL," + other))
+    with sheet.open("a", newline="") as out:
+        csv.writer(out).writerows(custom_config_rows("quant: {method: shared}\nfuture: {level: 3}"))
+    form = run / "Sample-Submission-Form.xlsx"
+    book = load_workbook(form)
+    book["Sample-Submission-Form"]["D18"] = other
+    book.save(form)
+    (run / other).mkdir()
+    for fastq in (run / PROJECT).glob("CTRL_*.fastq.gz"):
+        fastq.rename(run / other / fastq.name)
+    for project, work, samples in ((PROJECT, first, {"001", "001A"}), (other, second, {"CTRL"})):
+        preview = preview_project_config(project, sheet, form, shared_sheet=True,
+                                         libprep_config=work / "src/gcf-workflows/libprep.config")
+        assert preview["status"] == "generated", preview
+        result = subprocess.run([str(Path(sys.executable).parent / "configmaker.py"), str(run), "-p", project],
+                                cwd=work, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        for conf in (yaml.safe_load(preview["yaml"]), yaml.safe_load((work / "config.yaml").read_text())):
+            assert conf["project_id"] == [project] and set(conf["samples"]) == samples
+            assert conf["quant"]["method"] == "shared" and conf["future"] == {"level": 3}
