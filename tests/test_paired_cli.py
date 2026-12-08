@@ -78,16 +78,16 @@ def example(tmp_path):
     return source, work
 
 
-def cli(source, work):
+def cli(source, work, *extra):
     command = [str(Path(sys.executable).parent / "configmaker.py"), str(source / RUN),
-               "--project-id", PROJECT]
+               "--project-id", PROJECT, *extra]
     result = subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=30)
     # Retain diagnostics outside the output tree, including failed examples.
     (work.parent / "cli-transcript.txt").write_text(result.stdout + result.stderr)
     return result
 
 
-def assert_outputs(source, work, samples=SAMPLES):
+def assert_outputs(source, work, samples=SAMPLES, submission_form="Sample-Submission-Form.xlsx"):
     config = yaml.safe_load((work / "config.yaml").read_text())
     assert config["project_id"] == [PROJECT]
     assert config["experiment_title"] == PROJECT
@@ -161,7 +161,7 @@ def assert_outputs(source, work, samples=SAMPLES):
              "sha256": hashlib.sha256((source / RUN / filename).read_bytes()).hexdigest(),
              "size_bytes": (source / RUN / filename).stat().st_size}
             for kind, filename in (("samplesheet", "SampleSheet.csv"),
-                                   ("submission_form", "Sample-Submission-Form.xlsx"))
+                                   ("submission_form", submission_form))
         ],
         "samplesheet_options": {"Libprep": "Synthetic", "Organism": "Homo sapiens"},
         "libprep_selection": {
@@ -181,6 +181,40 @@ def test_paired_example_installed_cli_default_pep(example):
     assert result.returncode == 0, result.stdout + result.stderr
     assert_outputs(source, work)
     assert contents(source) == before
+
+
+def test_config_preview_matches_real_project_initialization(example):
+    from configmaker.preview import preview_project_config
+
+    source, work = example
+    run = source / RUN
+    sheet = run / "SampleSheet.csv"
+    from configmaker.project_config import custom_config_rows
+
+    notes = 'First paragraph — café\n\n[upload:SYN0001] <literal>'
+    form = run / "Sample-Submission-Form.xlsx"
+    book = load_workbook(form)
+    book.create_sheet("Project Notes")["A1"] = notes
+    book.save(form)
+    sheet.write_text("[Reads]\n75\n150\n" + sheet.read_text())
+    with sheet.open("a", newline="") as stream:
+        csv.writer(stream).writerows(custom_config_rows(
+            'quant: {method: custom}\nfuture: {values: [1, true, "007", "a,b"]}'))
+
+    fixture = preview_project_config(PROJECT, sheet, run / "Sample-Submission-Form.xlsx",
+                                     libprep_config=work / "src/gcf-workflows/libprep.config")
+    assert fixture["status"] == "generated", fixture
+    before = yaml.safe_load(fixture["yaml"])
+    result = cli(source, work)
+    assert result.returncode == 0, result.stderr
+    actual = yaml.safe_load((work / "config.yaml").read_text())
+    for key in ("project_id", "read_geometry", "workflow", "organism", "filter", "libprep_selection", "quant", "future", "project_notes"):
+        assert before[key] == actual[key]
+    assert actual["quant"]["method"] == "custom" and "batch" in actual["quant"]
+    assert actual["future"] == {"values": [1, True, "007", "a,b"]}
+    assert actual["project_notes"] == notes
+    for sid, sample in before["samples"].items():
+        assert sample.items() <= actual["samples"][sid].items()
 
 
 @pytest.mark.parametrize("qualified", [False, True])
@@ -292,3 +326,72 @@ def test_expanded_bcl_convert_files_remain_one_logical_sample_in_config_and_pep(
     with (work / 'pep/subsample_table.csv').open() as handle:
         rows = list(csv.DictReader(handle))
     assert sum(row['sample_name'] == '001' for row in rows) == 4
+
+
+def test_project_workflow_and_command_line_overrides(example):
+    from configmaker.project_config import custom_config_rows
+    from configmaker.preview import preview_project_config
+
+    source, work = example
+    run = source / RUN
+    sheet = run / "SampleSheet.csv"
+    sheet.write_text("[Reads]\n75\n150\n" + sheet.read_text())
+    with sheet.open("a", newline="") as out:
+        csv.writer(out).writerows(custom_config_rows("workflow: metagenome\nnew: {a: sheet, labels: [sheet]}"))
+    report = preview_project_config(PROJECT, sheet, libprep_config=work / "src/gcf-workflows/libprep.config")
+    assert report["status"] == "generated", report
+    preview = yaml.safe_load(report["yaml"])
+    assert preview["workflow"] == "metagenome" and preview["libprep_selection"]["workflow"] == "rnaseq"
+    assert set(preview["samples"]) == set(SAMPLES)
+    assert "project_notes" not in preview
+    assert all("External_ID" not in sample for sample in preview["samples"].values())
+    overrides = work / "manual settings.yaml"
+    overrides.write_text("workflow: default\nnew: {a: file, b: file, labels: [one, two]}\n")
+    result = cli(source, work, "--config-override", str(overrides),
+                 "--config-override", "{new: {b: inline, labels: [last]}}")
+    assert result.returncode == 0, result.stderr
+    actual = yaml.safe_load((work / "config.yaml").read_text())
+    assert actual["workflow"] == yaml.safe_load((work / "pep/pep_config.yaml").read_text())["workflow"] == "default"
+    assert "src/gcf-workflows/default/default.smk" in (work / "Snakefile").read_text()
+    assert actual["libprep_selection"]["workflow"] == "rnaseq"
+    assert actual["new"] == {"a": "file", "b": "inline", "labels": ["last"]}
+    assert actual.get("db") == preview.get("db")
+    failed = cli(source, work, "--config-override", "project_id: NO")
+    assert failed.returncode and "Protected configuration path" in failed.stderr
+
+
+def test_shared_sheet_override_reaches_each_generated_project(example):
+    from configmaker.preview import preview_project_config
+    from configmaker.project_config import custom_config_rows
+    source, first = example
+    second = first.parent / "second"
+    shutil.copytree(first, second)
+    run = source / RUN
+    other = "GCF-2099-002"
+    sheet = run / "SampleSheet.csv"
+    sheet.write_text("[Reads]\n75\n150\n" + sheet.read_text().replace("CTRL," + PROJECT, "CTRL," + other))
+    with sheet.open("a", newline="") as out:
+        csv.writer(out).writerows(custom_config_rows("quant: {method: shared}\nfuture: {level: 3}"))
+    form = run / "Sample-Submission-Form.xlsx"
+    book = load_workbook(form)
+    book["Sample-Submission-Form"]["D18"] = other
+    book.save(form)
+    sheet = sheet.rename(run / f"SampleSheet_{PROJECT}_{other}.csv")
+    form = form.rename(run / f"{PROJECT}_{other}_Sample-Submission-Form.xlsx")
+    (run / other).mkdir()
+    for fastq in (run / PROJECT).glob("CTRL_*.fastq.gz"):
+        fastq.rename(run / other / fastq.name)
+    for project, work, samples in ((PROJECT, first, {"001", "001A"}), (other, second, {"CTRL"})):
+        if project == other:
+            # BFQ can retain the original uploads alongside its canonical working copies.
+            shutil.copyfile(sheet, run / "SampleSheet.csv")
+            shutil.copyfile(form, run / "Sample-Submission-Form.xlsx")
+        preview = preview_project_config(project, sheet, form, shared_sheet=True,
+                                         libprep_config=work / "src/gcf-workflows/libprep.config")
+        assert preview["status"] == "generated", preview
+        result = subprocess.run([str(Path(sys.executable).parent / "configmaker.py"), str(run), "-p", project],
+                                cwd=work, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        for conf in (yaml.safe_load(preview["yaml"]), yaml.safe_load((work / "config.yaml").read_text())):
+            assert conf["project_id"] == [project] and set(conf["samples"]) == samples
+            assert conf["quant"]["method"] == "shared" and conf["future"] == {"level": 3}

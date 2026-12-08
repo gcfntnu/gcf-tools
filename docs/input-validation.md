@@ -77,12 +77,39 @@ and a list of `Project_ID` values), `metadata` (merged effective dataframe),
 uses these objects directly. These dataframe/parser internals are not the JSON
 compatibility contract; external consumers should use `to_dict()`.
 
+## Sheet-only intake boundary (additive API 1)
+
+`gcf-tools 0.5.0` adds the [sheet-only API](sheet-validation.md), with a preserved
+CSV document and an explicit portable-converter intake profile (#104). It is
+separate from the existing metadata API and requires no submission workbook.
+
+## Optional custom metadata
+
+The shared reader and standalone `get_data_from_samplesheet` compatibility API
+accept retired cleaner options both present and absent. `RemoveHumanReads`,
+`SingleCell`, `TrimAdapter`, `Rerun`, `ReverseComplementIndexP5` and
+`ReverseComplementIndexP7` are optional `[CustomOptions]` keys, as are `Priority`
+and `InitialHold`. Unknown keys remain supported. Readers preserve present values
+and do not insert absent keys or defaults. Existing parsing types are unchanged:
+case-insensitive `true` becomes Python `True`; `false` remains its parsed text.
+Do not change that historical coercion as part of retiring a producer's controls.
+
+Priority/hold validation, defaults, freezing and manual release belong to BFQ.
+Shared metadata validation preserves these values without applying scheduling
+policy; an invalid explicit BFQ scheduling value can therefore pass metadata
+parsing and subsequently fail BFQ preflight. Cleaner provenance keys do not imply
+an index-orientation correction. Ordinary conflicting-option diagnostics and
+ordered merge rules remain unchanged.
+
 ## Accepted input and matching rules
 
 - UTF-8/BOM CSV SampleSheets support `[Data]` and `[BCLConvert_Data]`, with
   `Sample_ID` and `Sample_Project` columns and at least one sample row. Empty CSV
   export columns and missing trailing optional empty fields are harmless.
-- Submission workbooks use `Sample-Submission-Form` (header row 15) and
+- Submission workbooks accept legacy `.xls` through xlrd 2.0.2 and `.xlsx`
+  through openpyxl, selected by pandas from workbook content. gcf-tools 0.5.0
+  updates the xlrd pin without changing metadata rules. Workbooks use
+  `Sample-Submission-Form` (header row 15) and
   `INFO (GCF-lab only)` (header row 1). Existing descriptive headers and bracketed
   column descriptors are supported. The customer sample-ID header is
   `Unique Sample ID`; lab sample IDs use `Sample_ID`. Both worksheets must exist.
@@ -436,3 +463,72 @@ settings agree. A submission form still contains one row for that library. Exact
 duplicates and conflicting definitions remain errors. The shared
 [offline 10x index contract](tenx-indexes.md) defines supported catalogue expansion,
 orientation and conversion-specific validation; metadata-only parsing remains non-mutating.
+
+### Planning before workbooks arrive
+
+Call `validate_sheet_set({project_id: csv_path, ...})` from
+`configmaker.project_pairs` for the same normalized assignments and cross-project
+checks without opening a submission form. The returned ProjectPairResult binds
+each CSV by digest. A planner can supply run_info, libprep_config and effective
+pass settings as it does for complete pairs. Inspect planning.geometry_required
+and planning.physical_checks for decisions waiting on physical run information.
+Legacy operational pair discovery still requires its workbooks.
+Use `validate_project_workbook(project_id, csv_path, workbook_path)` for strict
+single-project intake independent of client filenames.
+
+Use `configmaker.preview.preview_project_config(project_id, csv, workbook,
+libprep_config=path, machine=name)` to preview project configuration offline.
+An optional run_info path resolves physical geometry. API version 1 returns
+generated with serialized yaml, invalid with contextual errors, or needs_input
+with the missing prerequisite. Input hashes identify metadata and configuration.
+FASTQ discovery, observed run attributes, checksums and real processing remain
+runtime work. Preview writes no files or workflow checkout.
+
+User-facing findings refer to each sample submission form as an SSF. A missing match identifies the sample from the sheet. Machine-readable finding codes and worksheet locations are retained.
+
+## Project configuration and notes
+
+In `[CustomConfig]` one CSV record has exactly one field containing a YAML mapping.
+Every project listed on that sheet receives those settings. For different settings,
+use separate sheets, each with its own CustomOptions and CustomConfig. A single shared CSV and SSF may list the same projects in both filenames. Use
+`csv.writer(stream).writerows(custom_config_rows(yaml_bytes))` from
+`configmaker.project_config` with a stream opened with `newline=''`.
+The CSV writer quotes embedded commas, quotes and newlines. Repeated sections,
+records, YAML keys or documents, extra columns (including a project ID) and protected writes fail
+intake. String keys and ordinary YAML data values are supported. Quote text
+that resembles a number, date or boolean. Use explicit values in place of YAML
+aliases. CustomOptions retains its existing scheduling and metadata semantics.
+
+Mappings merge recursively, lists replace, and supplied scientific settings
+win over kit defaults at their normal project config paths. New scientific
+keys are accepted. The validator protects identities, sample/workbook metadata,
+read geometry, kit selection, diagnostics and the generated batch column.
+The packaged workflow policy is a byte copy of
+[`project-config-policy.json` at the reviewed revision](https://github.com/gcfntnu/gcf-workflows/blob/1365415/project-config-policy.json).
+Update that resource when adopting a changed workflow policy.
+Both pre-run preview and installed ConfigMaker use this reader and merge.
+
+A submission workbook can carry a single text cell in `Project Notes!A1`.
+A missing worksheet or empty cell omits `project_notes` from the config.
+Text, blank lines, Unicode and tags are preserved. Nonempty workbook notes require the
+matched workbook samples to identify a single project before any selection.
+Use separate workbooks if notes would have ambiguous ownership. Conflicting
+attachments or notes for the same project across runs require reconciliation.
+
+The saved-project preview also accepts a missing workbook. It uses SampleSheet
+sample identities and includes the kit defaults and project overrides. Workbook
+metadata and notes become available once a matching workbook is supplied.
+Ordinary project initialization still requires the submission form.
+
+For manual initialization, repeat `--config-override FILE_OR_YAML` for each
+YAML file or inline mapping, for example
+`--config-override project.yaml --config-override '{db: {reference_db: langmead}}'`.
+Each argument applies to the config being generated. Kit defaults are lowest
+priority, followed by the embedded project mapping, then CLI arguments in order.
+All layers use the same path protections and recursive merge.
+
+A project may override the analysis workflow with e.g. `workflow: metagenome`.
+The effective workflow names the generated Snakefile include and PEP workflow.
+The original kit entry and its default workflow remain in `libprep_selection`.
+Choose reference settings explicitly when the kit defaults do not suit the new
+workflow. The workflow handles database compatibility during execution.

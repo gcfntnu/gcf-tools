@@ -8,11 +8,13 @@ import copy
 import csv
 import hashlib
 import io
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
 
+from configmaker.project_config import ProjectConfigError, read_custom_config
 from configmaker import __version__
 from configmaker.columns import _customer_column_mapper, _lab_column_mapper, _demux_column_mapper, _pooled_biological_field
 from descriptors import descriptors as descriptor_tools
@@ -70,6 +72,8 @@ class ValidationResult:
     samples: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=["Sample_ID", "Project_ID"]))
     metadata: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=["Sample_ID"]))
     descriptors: dict = field(default_factory=dict)
+    project_settings: dict = field(default_factory=dict)
+    project_notes: dict = field(default_factory=dict)
     custom_options: dict = field(default_factory=dict)
     header: dict = field(default_factory=dict)
     sheets: list = field(default_factory=list)
@@ -105,7 +109,7 @@ class ValidationResult:
             prefix = "{} [{}]".format(finding["severity"].upper(), finding["code"])
             lines.append("{} {}{}".format(prefix, finding["message"], " ({})".format(": ".join(location)) if location else ""))
         if self.summary:
-            lines.append("Planned: {} sample(s), {} project(s); {} extra effective submission sample(s).".format(
+            lines.append("Planned: {} sample(s), {} project(s); {} additional SSF sample(s).".format(
                 self.summary.get("planned_sample_count", 0), len(self.summary.get("projects", [])),
                 self.summary.get("extra_submission_sample_count", 0)))
         return "\n".join(lines)
@@ -162,6 +166,8 @@ def parse_samplesheet(content, path, result):
             tag = cells[0].strip()
             if tag.startswith("[") and tag.endswith("]") and all(not c.strip() for c in cells[1:]):
                 section = tag[1:-1].lower()
+                if section == "customconfig" and section in sections:
+                    result.add("error", "config.duplicate_section", "Repeated [CustomConfig] section.", file=path, row=rownum)
                 sections.setdefault(section, [])
                 if section in ("data", "bclconvert_data"):
                     data_section = tag[1:-1]
@@ -237,10 +243,16 @@ def parse_samplesheet(content, path, result):
                 if code:
                     result.add("error", code, message.format(sid), file=path, row=record["_row"], sample_id=sid, details={"previous_rows": [p["_row"] for p in previous]})
             previous.append(record)
+    attachment = None
+    if "customconfig" in sections:
+        try:
+            attachment = read_custom_config(sections["customconfig"])
+        except ProjectConfigError as error:
+            result.add("error", "config.invalid", str(error), file=path, project_id=error.project, column=error.path or "CustomConfig")
     if sum(f["severity"] == "error" for f in result.findings) > initial_errors:
         return None
     return {"path": path, "records": records, "columns": [h for h in headers if h], "options": options, "header": header,
-            "sections": sections, "data_section": data_section}
+            "sections": sections, "data_section": data_section, "attachment": attachment}
 
 
 def _worksheet(book, path, name, header_row, mapper, result, optional_empty=False, pooled=False):
@@ -351,16 +363,21 @@ def parse_submission_form(content, path, result, require_demux=False):
     """Read both worksheets and reproduce configmaker's lab-precedence join."""
     try:
         with pd.ExcelFile(io.BytesIO(content)) as book:
+            notes = ""
+            if "Project Notes" in book.sheet_names:
+                first = book.parse("Project Notes", header=None, nrows=1, dtype=str, keep_default_na=False)
+                if not first.empty:
+                    notes = first.iat[0, 0]
             customer = _worksheet(book, path, CUSTOMER_SHEET, 15, _customer_column_mapper, result, pooled=require_demux)
             lab = _worksheet(book, path, LAB_SHEET, 1, _lab_column_mapper, result, optional_empty=True, pooled=require_demux)
             demux = _worksheet(book, path, "Cell Multiplexing", 1, _demux_column_mapper, result) if require_demux else None
     except (OSError, ValueError, KeyError, TypeError, ImportError, EOFError) as error:
-        result.add("error", "workbook.parse_failed", "Cannot parse submission workbook: {}".format(error), file=path)
+        result.add("error", "workbook.parse_failed", "Cannot read sample submission form (SSF): {}".format(error), file=path)
         return None
     # Bad zip/XML are raised by spreadsheet engines rather than pandas itself.
     except Exception as error:
         if error.__class__.__module__ in ("zipfile", "xml.etree.ElementTree", "lxml.etree", "openpyxl.utils.exceptions"):
-            result.add("error", "workbook.parse_failed", "Cannot parse submission workbook: {}".format(error), file=path)
+            result.add("error", "workbook.parse_failed", "Cannot read sample submission form (SSF): {}".format(error), file=path)
             return None
         raise
     if customer is None or lab is None or (require_demux and demux is None):
@@ -381,14 +398,14 @@ def parse_submission_form(content, path, result, require_demux=False):
         merged = c.copy()
         result.add("info", "workbook.empty_lab", "Empty lab worksheet: customer metadata is used directly.", file=path, worksheet=LAB_SHEET)
     desc = descriptor_tools.add_default_descriptors(merged, desc)
-    return {"path": path, "customer": customer, "lab": lab, "data": merged, "descriptors": desc, "demux": demux}
+    return {"path": path, "customer": customer, "lab": lab, "data": merged, "descriptors": desc, "demux": demux, "project_notes": notes}
 
 
 def _batch(path):
     return Path(path).parent.name.split("_")[-1]
 
 
-def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch=False, *, libkit=None):
+def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch=False, *, libkit=None, require_workbook=True):
     """Validate input paths, returning all independent metadata findings.
 
     Cross-file repeated IDs intentionally merge; later forms override metadata
@@ -403,7 +420,7 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
     selected = set(_paths(project_ids)) if project_ids is not None else None
     if not samplesheets:
         result.add("error", "input.missing_samplesheet", "No SampleSheet inputs were supplied.")
-    if not submission_forms:
+    if require_workbook and not submission_forms:
         result.add("error", "input.missing_submission_form", "No submission-form inputs were supplied.")
     for path in samplesheets:
         path, content = _read(path, "samplesheet", result)
@@ -411,6 +428,14 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
             sheet = parse_samplesheet(content, path, result)
             if sheet is not None:
                 result.sheets.append(sheet)
+                if sheet["attachment"] is not None:
+                    values = sheet["attachment"]
+                    for project in sorted({row["Sample_Project"] for row in sheet["records"]}):
+                        previous = result.project_settings.get(project)
+                        if previous is not None and json.dumps(previous, sort_keys=True) != json.dumps(values, sort_keys=True):
+                            result.add("error", "config.conflict", "Different sheet overrides for project {}.".format(project),
+                                       file=path, project_id=project)
+                        result.project_settings[project] = values
                 for key in set(result.custom_options) & set(sheet["options"]):
                     if result.custom_options[key] != sheet["options"][key]:
                         result.add("warning", "samplesheet.option_override", "Custom option {!r} differs between SampleSheets; the last sheet takes precedence.".format(key), file=path, column=key)
@@ -424,6 +449,31 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
             form = parse_submission_form(content, path, result, require_demux=require_demux)
             if form is not None:
                 result.forms.append(form)
+
+    for form in result.forms:
+        notes = form["project_notes"]
+        if notes:
+            # Use the unfiltered sheet. Selecting one project must never relabel
+            # A1 of a workbook that actually describes several projects.
+            ids = set(form["data"]["Sample_ID"])
+            owners = {row["Sample_Project"] for sheet in result.sheets for row in sheet["records"] if row["Sample_ID"] in ids}
+            if "Project_ID" in form["data"]:
+                matched = {r["Sample_ID"] for sheet in result.sheets for r in sheet["records"]}
+                for value in form["data"].loc[form["data"]["Sample_ID"].isin(matched), "Project_ID"]:
+                    if not _blank(value):
+                        owners.update(str(value).split(","))
+            context = dict(file=form["path"], worksheet="Project Notes", column="A1")
+            if len(owners) != 1:
+                result.add("error", "notes.ambiguous", "Project Notes!A1 needs one owning project. Supply a project-specific workbook for {}.".format(", ".join(sorted(owners)) or "unmatched samples"), **context)
+            else:
+                owner = owners.pop()
+                if owner in result.project_notes and result.project_notes[owner] != notes:
+                    result.add("error", "notes.conflict", "Different workbook notes for {}.".format(owner), project_id=owner, **context)
+                result.project_notes[owner] = notes
+    if selected and len(selected) > 1:
+        mappings = {json.dumps(result.project_settings.get(project, {}), sort_keys=True) for project in selected}
+        if len(mappings) > 1 or selected.intersection(result.project_notes):
+            result.add("error", "config.ambiguous", "Generate separate configs for projects with different overrides or project notes.")
 
     selected_rows = [r for sheet in result.sheets for r in sheet["records"] if selected is None or r["Sample_Project"] in selected]
     if result.sheets and not selected_rows:
@@ -494,7 +544,7 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
                 for loss in merge_losses:
                     result.add("error", "sample.merge_loss", "SampleSheet Sample_ID {!r} is lost during the customer/lab inner join; it is missing from worksheet {!r}.".format(sid, loss["worksheet"]), sample_id=sid, **loss)
             else:
-                result.add("error", "sample.missing_metadata", "SampleSheet Sample_ID {!r} is absent from effective submission metadata.".format(sid), sample_id=sid, **planned_context[sid])
+                result.add("error", "sample.missing_metadata", "No SSF match for sample {!r} from this sample sheet. Check the Sample_ID in the sample submission form.".format(sid), sample_id=sid, **planned_context[sid])
         for sid, item in planned.items():
             project_set = metadata_projects.get(sid, set())
             if project_set and project_set != set(item["project_ids"]):
@@ -502,7 +552,7 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
                 result.add("warning", "sample.project_precedence", "Sample_ID {!r}: submission projects {} differ from SampleSheet projects {}; SampleSheet takes precedence.".format(sid, sorted(project_set), item["project_ids"]), sample_id=sid, **context)
     extras = sorted(set(metadata) - set(planned))
     if extras and can_match:
-        result.add("info", "metadata.extra_samples", "{} extra submission sample(s) are valid and omitted from the planned analysis: {}.".format(len(extras), ", ".join(extras)), details={"sample_ids": extras, "count": len(extras)})
+        result.add("info", "metadata.extra_samples", "{} additional SSF sample(s) are valid and omitted from the planned analysis: {}.".format(len(extras), ", ".join(extras)), details={"sample_ids": extras, "count": len(extras)})
     for sid, item in planned.items():
         item["sample_group"] = _plain(metadata.get(sid, {}).get("Sample_Group"))
     projects = {}

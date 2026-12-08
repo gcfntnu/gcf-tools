@@ -32,6 +32,7 @@ if __name__ == "__main__":
     # remove both locations so configmaker.py cannot shadow the package.
     script_dirs = {Path(__file__).resolve().parent, Path(sys.argv[0]).resolve().parent}
     sys.path[:] = [p for p in sys.path if Path(p or os.curdir).resolve() not in script_dirs]
+from configmaker.project_config import merge_settings, read_override_argument
 from configmaker.libprep import LibprepConfig, LibprepConfigError, find_read_geometry, validate_read_geometry
 from configmaker.validation import (validate_inputs, ValidationResult, InputValidationError,
                                    parse_samplesheet, parse_submission_form, VALIDATOR_VERSION)
@@ -445,7 +446,7 @@ def find_fastq_md5sums(runfolders, project_id):
     return checksums
 
 
-def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptors=None, write_yaml=False, md5sums=None):
+def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptors=None, write_yaml=False, md5sums=None, *, planned_reads=None):
     """
     create configuration dictionary
     """
@@ -480,16 +481,21 @@ def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptor
     validation = getattr(args, "_validation", None)
     if validation is not None:
         config["metadata_inputs"] = copy.deepcopy(validation.inputs)
-    physical_geometry = find_read_geometry(args.runfolders)
-    effective_geometry = getattr(args, "effective_read_geometry", None)
-    if effective_geometry is not None:
-        effective_geometry = list(validate_read_geometry(effective_geometry))
-        if len(effective_geometry) > len(physical_geometry) or any(
-                effective > physical for effective, physical in zip(effective_geometry, physical_geometry)):
-            raise LibprepConfigError("Effective read geometry {} exceeds physical geometry {}".format(effective_geometry, physical_geometry))
-        config["run_read_geometry"] = physical_geometry
-    config["read_geometry"] = effective_geometry or physical_geometry
-    config["machine"] = args.machine or find_machine(args.runfolders)
+    if planned_reads is None:
+        physical_geometry = find_read_geometry(args.runfolders)
+        effective_geometry = getattr(args, "effective_read_geometry", None)
+        if effective_geometry is not None:
+            effective_geometry = list(validate_read_geometry(effective_geometry))
+            if len(effective_geometry) > len(physical_geometry) or any(
+                    effective > physical for effective, physical in zip(effective_geometry, physical_geometry)):
+                raise LibprepConfigError("Effective read geometry {} exceeds physical geometry {}".format(effective_geometry, physical_geometry))
+            config["run_read_geometry"] = physical_geometry
+        config["read_geometry"] = effective_geometry or physical_geometry
+        config["machine"] = args.machine or find_machine(args.runfolders)
+    else:
+        config["read_geometry"] = list(validate_read_geometry(planned_reads))
+        if args.machine:
+            config["machine"] = args.machine
 
     if args.PI is not None:
         config["experiment_principal_inverstigator"] = args.PI
@@ -507,7 +513,7 @@ def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptor
         config['multiple_flowcells'] = False
     else:
         batch["method"] = "skip"
-        if any(merged_samples.Flowcell_ID.str.contains(',')):
+        if 'Flowcell_ID' in merged_samples and any(merged_samples.Flowcell_ID.str.contains(',')):
             config['multiple_flowcells'] = True
         else:
             config['multiple_flowcells'] = False
@@ -549,8 +555,8 @@ def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptor
                 elif val:
                     logger.warning("Incomplete source checksums for sample %s %s; omitting this checksum attribute", sample_id, col_name)
 
-    if any(str(kit).startswith("Parse Biosciences")
-           for kit in (opts.get("Libprep", ""), config.get("libprepkit", ""))):
+    if (planned_reads is None or validation is None or validation.forms) and any(
+            str(kit).startswith("Parse Biosciences") for kit in (opts.get("Libprep", ""), config.get("libprepkit", ""))):
         validation = getattr(args, "_validation", None)
         if validation is not None:
             demux_df = validation.forms[0]["demux"]["data"].copy()
@@ -562,6 +568,11 @@ def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptor
         config['wells'] = {}
         for k,v in demux_df.to_dict(orient="index").items():
             config['wells'][v['Sample_ID']] = v
+
+    if validation is not None and len(project_ids) == 1:
+        project = project_ids[0]
+        if project in validation.project_notes:
+            config["project_notes"] = validation.project_notes[project]
 
     if write_yaml:
         yaml.safe_dump(config, args.output)
@@ -605,8 +616,19 @@ def _merge_defaults(config, defaults):
             _merge_defaults(config[key], value)
 
 
+def apply_workflow_selection(config, selection, overrides=()):
+    if config.get("workflow", selection.workflow) != selection.workflow:
+        raise LibprepConfigError("Configured workflow conflicts with selected libprep entry {!r}".format(selection.entry))
+
+    _merge_defaults(config, selection.parameters)
+    for mapping in overrides:
+        merge_settings(config, mapping)
+    config["libprep_selection"] = selection.diagnostics()
+    logger.warning("Libprep selection: %s", json.dumps(selection.diagnostics(), sort_keys=True))
+
+
 def add_workflow(config, src_dir=None, *, libprep_config=None,
-                 expected_sha256=None, expected_entry=None, expected_read_geometry=None):
+                 expected_sha256=None, expected_entry=None, expected_read_geometry=None, overrides=()):
     """Select a kit from one snapshot; standalone sources remain portable."""
     wf_path = Path(src_dir or "src") / "gcf-workflows"
     if not wf_path.exists():
@@ -624,15 +646,10 @@ def add_workflow(config, src_dir=None, *, libprep_config=None,
     if expected_read_geometry is not None and tuple(expected_read_geometry) != selection.read_geometry:
         raise LibprepConfigError("Read geometry changed since BFQ selection: expected {}, got {}".format(
             expected_read_geometry, selection.read_geometry))
-    if config.get("workflow", selection.workflow) != selection.workflow:
-        raise LibprepConfigError("Configured workflow conflicts with selected libprep entry {!r}".format(selection.entry))
-
-    _merge_defaults(config, selection.parameters)
-    config["libprep_selection"] = selection.diagnostics()
-    logger.warning("Libprep selection: %s", json.dumps(selection.diagnostics(), sort_keys=True))
+    apply_workflow_selection(config, selection, overrides)
     snapshot.write(wf_path / "libprep.config")
     with open("Snakefile", "w") as sn:
-        sn.write(SNAKEFILE_TEMPLATE.format(workflow=selection.workflow))
+        sn.write(SNAKEFILE_TEMPLATE.format(workflow=config["workflow"]))
     return config
 
 def project_summary(config, output="config.yaml", validation=None):
@@ -690,8 +707,9 @@ def check_input(args):
         if args.samplesheet is None and args.ssub is None:
             canonical_sheet = Path(pth) / "SampleSheet.csv"
             canonical_form = Path(pth) / "Sample-Submission-Form.xlsx"
-            qualified_keys = {key for path in discovered_sheets for key in filename_project_keys(path)}
-            if len(qualified_keys) <= 1 and canonical_sheet.is_file() and canonical_form.is_file():
+            project_groups = {frozenset(filename_project_keys(path)) for path in discovered_sheets}
+            project_groups.discard(frozenset())
+            if len(project_groups) <= 1 and canonical_sheet.is_file() and canonical_form.is_file():
                 # Preserve established standalone selection when generic
                 # backups/alternates coexist with the canonical legacy pair.
                 discovered_sheets, discovered_forms = [str(canonical_sheet)], [str(canonical_form)]
@@ -869,9 +887,35 @@ def parse_args(argv=None):
                         help="Activate test-mode. (no fastq files needed)",
                         )
 
+    parser.add_argument("--config-override", action="append", default=[], metavar="FILE_OR_YAML",
+                        help="Apply a project YAML file or inline mapping after SampleSheet overrides. Repeat in precedence order.")
     parser.add_argument("--expected-validation-version", help="Require this shared validator version before initializing output")
     args = parser.parse_args(argv)
     return args
+
+
+def resolve_project_organism(args, custom_opts, read_geometry, *, snapshot=None, overrides=()):
+    selected_libprep = args.libprep_config
+    if args.organism is not None:
+        organism = resolve_organism(args.organism)
+        if organism.status == 'unresolved' and str(args.organism).strip().casefold() == 'metagenome':
+            # This established community label is not a species reference.
+            # Consult the authoritative selector without writing any outputs,
+            # and reuse its immutable bytes when initializing the workflow.
+            snapshot = snapshot or LibprepConfig.load(selected_libprep or Path('src/gcf-workflows/libprep.config'))
+            kit = args.libkit if args.libkit is not None else custom_opts.get('Libprep')
+            selection = snapshot.select(kit, read_geometry())
+            workflow = next((layer['workflow'] for layer in reversed(overrides) if 'workflow' in layer), selection.workflow)
+            if workflow != 'metagenome':
+                raise ValueError('Project organism: ' + organism.diagnostic(args.organism))
+            selected_libprep = snapshot
+            args.organism = 'metagenome'
+            logger.info('Preserving non-species project context metagenome for selected metagenome workflow')
+        elif organism.status in ('unresolved', 'ambiguous'):
+            raise ValueError('Project organism: ' + organism.diagnostic(args.organism))
+        else:
+            args.organism = organism.canonical if organism.status in ('resolved', 'mixed') else 'N/A'
+    return selected_libprep
 
 
 def main(argv=None):
@@ -887,29 +931,15 @@ def main(argv=None):
         if not validation.ok:
             return 2
         args._validation = validation
+        projects = list(dict.fromkeys(args.project_id))
+        overrides = [validation.project_settings.get(projects[0], {})] if projects else []
+        overrides.extend(read_override_argument(", ".join(projects), arg) for arg in args.config_override)
         samples_df, custom_opts, header = get_project_samples_from_samplesheet(args)
         args.organism = args.organism or custom_opts.get("Organism")
         identity = inventory_identity()
         logger.info('Organism inventory %s sha256=%s', identity['inventory_version'], identity['sha256'])
-        selected_libprep = args.libprep_config
-        if args.organism is not None:
-            organism = resolve_organism(args.organism)
-            if organism.status == 'unresolved' and str(args.organism).strip().casefold() == 'metagenome':
-                # This established community label is not a species reference.
-                # Consult the authoritative selector without writing any outputs,
-                # and reuse its immutable bytes when initializing the workflow.
-                snapshot = LibprepConfig.load(selected_libprep or Path('src/gcf-workflows/libprep.config'))
-                kit = args.libkit if args.libkit is not None else custom_opts.get('Libprep')
-                selection = snapshot.select(kit, args.effective_read_geometry or find_read_geometry(args.runfolders))
-                if selection.workflow != 'metagenome':
-                    raise ValueError('Project organism: ' + organism.diagnostic(args.organism))
-                selected_libprep = snapshot
-                args.organism = 'metagenome'
-                logger.info('Preserving non-species project context metagenome for selected metagenome workflow')
-            elif organism.status in ('unresolved', 'ambiguous'):
-                raise ValueError('Project organism: ' + organism.diagnostic(args.organism))
-            else:
-                args.organism = organism.canonical if organism.status in ('resolved', 'mixed') else 'N/A'
+        selected_libprep = resolve_project_organism(args, custom_opts,
+            lambda: args.effective_read_geometry or find_read_geometry(args.runfolders), overrides=overrides)
         if args.test:
             sample_dict = find_samples_test(samples_df, args)
         elif args.keep_batch:
@@ -929,7 +959,7 @@ def main(argv=None):
         config = add_workflow(config, libprep_config=selected_libprep,
                               expected_sha256=args.libprep_sha256,
                               expected_entry=args.libprep_entry,
-                              expected_read_geometry=args.expected_read_geometry)
+                              expected_read_geometry=args.expected_read_geometry, overrides=overrides)
         with open(args.output, "w") as output:
             yaml.safe_dump(config, output)
         if not args.skip_peppy:
