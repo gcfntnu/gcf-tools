@@ -246,7 +246,7 @@ def parse_samplesheet(content, path, result):
     attachment = None
     if "customconfig" in sections:
         try:
-            attachment = read_custom_config(sections["customconfig"], {r.get("Sample_Project", "") for r in records})
+            attachment = read_custom_config(sections["customconfig"])
         except ProjectConfigError as error:
             result.add("error", "config.invalid", str(error), file=path, project_id=error.project, column=error.path or "CustomConfig")
     if sum(f["severity"] == "error" for f in result.findings) > initial_errors:
@@ -429,11 +429,13 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
             if sheet is not None:
                 result.sheets.append(sheet)
                 if sheet["attachment"] is not None:
-                    owner, values = sheet["attachment"]
-                    previous = result.project_settings.get(owner)
-                    if previous is not None and json.dumps(previous, sort_keys=True) != json.dumps(values, sort_keys=True):
-                        result.add("error", "config.conflict", "Different attachments for project {}.".format(owner), file=path, project_id=owner)
-                    result.project_settings[owner] = values
+                    values = sheet["attachment"]
+                    for project in sorted({row["Sample_Project"] for row in sheet["records"]}):
+                        previous = result.project_settings.get(project)
+                        if previous is not None and json.dumps(previous, sort_keys=True) != json.dumps(values, sort_keys=True):
+                            result.add("error", "config.conflict", "Different sheet overrides for project {}.".format(project),
+                                       file=path, project_id=project)
+                        result.project_settings[project] = values
                 for key in set(result.custom_options) & set(sheet["options"]):
                     if result.custom_options[key] != sheet["options"][key]:
                         result.add("warning", "samplesheet.option_override", "Custom option {!r} differs between SampleSheets; the last sheet takes precedence.".format(key), file=path, column=key)
@@ -468,8 +470,10 @@ def validate_inputs(samplesheets, submission_forms, project_ids=None, keep_batch
                 if owner in result.project_notes and result.project_notes[owner] != notes:
                     result.add("error", "notes.conflict", "Different workbook notes for {}.".format(owner), project_id=owner, **context)
                 result.project_notes[owner] = notes
-    if selected and len(selected) > 1 and selected.intersection(result.project_settings.keys() | result.project_notes.keys()):
-        result.add("error", "config.ambiguous", "Generate a separate config for each project carrying overrides or notes.")
+    if selected and len(selected) > 1:
+        mappings = {json.dumps(result.project_settings.get(project, {}), sort_keys=True) for project in selected}
+        if len(mappings) > 1 or selected.intersection(result.project_notes):
+            result.add("error", "config.ambiguous", "Generate separate configs for projects with different overrides or project notes.")
 
     selected_rows = [r for sheet in result.sheets for r in sheet["records"] if selected is None or r["Sample_Project"] in selected]
     if result.sheets and not selected_rows:

@@ -28,7 +28,7 @@ def check(mode, source, expected):
     from descriptors.fuzzmatch import ORG_DB
     from descriptors import fuzzmatch_organism
     from peppy_support import conifg2sampletable, create_peppy
-    assert __version__ == VALIDATOR_VERSION == importlib.metadata.version("gcf-tools") == "0.7.0"
+    assert __version__ == VALIDATOR_VERSION == importlib.metadata.version("gcf-tools") == "0.8.0"
     from configmaker.samplesheet import SHEET_API_VERSION, validate_samplesheet_bytes
     result = validate_samplesheet_bytes(b"[Data]\nSample_ID,Sample_Project,index\n001,SyntheticProject,acgtn\n", profile="portable-converter")
     assert SHEET_API_VERSION == 1 and result.ok and result.assignments[0]["sample_id"] == "001"

@@ -380,7 +380,7 @@ def _validate(content, source, result):
         if section["name"].lower() == "customconfig" and parsed is not None:
             config_rows = [row["cells"] for row in section["rows"] if any(c.strip() for c in row["cells"])]
             try:
-                read_custom_config(config_rows, {row["Sample_Project"] for row in records})
+                read_custom_config(config_rows)
             except ProjectConfigError as error:
                 result.add("error", "config.invalid", str(error), file=source, project_id=error.project, column=error.path or "CustomConfig")
     result.summary = dict(data_row_count=len(rows), sample_count=len({row["Sample_ID"] for row in records}),

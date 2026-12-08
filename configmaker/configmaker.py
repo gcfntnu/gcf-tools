@@ -707,8 +707,9 @@ def check_input(args):
         if args.samplesheet is None and args.ssub is None:
             canonical_sheet = Path(pth) / "SampleSheet.csv"
             canonical_form = Path(pth) / "Sample-Submission-Form.xlsx"
-            qualified_keys = {key for path in discovered_sheets for key in filename_project_keys(path)}
-            if len(qualified_keys) <= 1 and canonical_sheet.is_file() and canonical_form.is_file():
+            project_groups = {frozenset(filename_project_keys(path)) for path in discovered_sheets}
+            project_groups.discard(frozenset())
+            if len(project_groups) <= 1 and canonical_sheet.is_file() and canonical_form.is_file():
                 # Preserve established standalone selection when generic
                 # backups/alternates coexist with the canonical legacy pair.
                 discovered_sheets, discovered_forms = [str(canonical_sheet)], [str(canonical_form)]
@@ -931,7 +932,7 @@ def main(argv=None):
             return 2
         args._validation = validation
         projects = list(dict.fromkeys(args.project_id))
-        overrides = [validation.project_settings.get(projects[0], {})] if len(projects) == 1 else []
+        overrides = [validation.project_settings.get(projects[0], {})] if projects else []
         overrides.extend(read_override_argument(", ".join(projects), arg) for arg in args.config_override)
         samples_df, custom_opts, header = get_project_samples_from_samplesheet(args)
         args.organism = args.organism or custom_opts.get("Organism")
