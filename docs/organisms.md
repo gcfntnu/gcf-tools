@@ -32,7 +32,7 @@ Other collisions remain ambiguous. For example, `reference`, `Chinese hamster`
 and `hybrid cattle` require an exact canonical key. Fuzzy similarities are
 diagnostic suggestions only: `Homo sapens` does **not** select a reference.
 An unresolved or ambiguous nonmissing project value exits 2 before links,
-config, PEP, Snakefile or analysis summaries change. Diagnostics include canonical
+config, TSV, Snakefile or analysis summaries change. Diagnostics include canonical
 choices/suggestions and the inventory hash.
 
 The established project label `metagenome` is a non-species community context.
@@ -50,14 +50,10 @@ key absent. Explicit CLI `--organism N/A` emits the text `N/A`. Missing values
 (`None`, empty/whitespace, `NA`, `N/A`, `<NA>`, `nan`, `none`, `null`, ignoring
 case) are valid, not unresolved species.
 
-Per-sample mixed species remain separate; per-sample values are never promoted
-into the global setting. A uniform single-species resolved/missing column retains the
-existing global override/fill behavior. Unresolved or ambiguous descriptive
-annotations are preserved verbatim, including punctuation and whitespace, with
-sample-ID/column diagnostics; a global value never erases them. Missing
-descriptive values retain their existing representation/stringification. Other
-descriptor conversions, metadata precedence and validator/libprep contracts are
-unchanged. Retained configurations are not rewritten on BFQ resume.
+Descriptor inference uses a copy of per-sample values for resolver diagnostics.
+The sample table retains the submitted spelling, even when a global organism
+is set. A missing annotation stays empty. Sample annotations never set the
+global species.
 
 ## Inventory and Python compatibility
 
@@ -95,7 +91,7 @@ instead of mutating an unrecorded global dictionary.
 candidates, suggestions and inventory SHA-256. Explicit mixed keys return status
 `mixed`, their canonical analysis key and a `components` tuple; the compatibility
 matcher returns that complete key. `inventory_identity()` returns
-schema/version/hash/provenance, also recorded in new config and PEP as
+schema/version/hash/provenance, also recorded in new config as
 `organism_inventory`. Python callers may explicitly `load_inventory(local_path)`
 and pass that object as `inventory=` to the resolver; its returned hash identifies
 those exact bytes. Configmaker uses only the packaged artifact. There is no

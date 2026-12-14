@@ -5,6 +5,7 @@ import sys
 
 import pytest
 import yaml
+from configmaker.project_format import read_samples
 from openpyxl import load_workbook
 
 from multiplexed_fixture import CUSTOMER, KIT, PROJECT, make_multiplexed
@@ -17,21 +18,22 @@ def cli(run, work, *arguments):
 
 
 @pytest.mark.parametrize("override", [False, True])
-def test_multiplexed_columns_survive_config_and_pep(tmp_path, override):
+def test_multiplexed_columns_survive_config_and_table(tmp_path, override):
     run, _, work = make_multiplexed(tmp_path, sheet_kit="Synthetic" if override else KIT)
     result = cli(run, work, *(["--libkit", KIT] if override else []))
     assert result.returncode == 0, result.stdout + result.stderr
     config = yaml.safe_load((work / "config.yaml").read_text())
     assert set(config["samples"]) == {"001", "001A", "CTRL"}
     assert set(config["wells"]) == {"001", "1"}
-    for sid, concentration in [("001", "11.0"), ("001A", "22.0"), ("CTRL", "33.0")]:
-        sample = config["samples"][sid]
+    rows = read_samples(work / "samples.tsv")
+    for sid, concentration in [("001", "11"), ("001A", "22"), ("CTRL", "33")]:
+        sample = rows[sid]
         assert sample["Sample_ID"] == sid
         assert sample["Concentration"] == concentration
         assert sample["Submitted_Custom_Metric"] == "0"
         assert sample["Lab_Custom_Score"] == "0"
         assert sample["Submitted_Library_External_Id"].startswith("LIB")
-        assert sample["Volume"] == "5.0"
+        assert sample["Volume"] == "5"
         assert sample["Sample_Buffer"] == "buffer"
         assert sample["Sample_Type"] == "RNA"
         assert sample["Quantification"] == "method"
@@ -47,7 +49,7 @@ def test_multiplexed_columns_survive_config_and_pep(tmp_path, override):
     summary = json.loads((work / "configmaker.analysis-summary.json").read_text())
     assert summary["sample_count"] == summary["planned_sample_count"] == 3
     assert {s["sample_id"] for s in summary["samples"]} == set(config["samples"])
-    assert (work / "pep/sample_table.csv").is_file()
+    assert (work / "samples.tsv").is_file()
 
 
 @pytest.mark.parametrize("override", [False, True])

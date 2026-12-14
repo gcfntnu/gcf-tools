@@ -10,6 +10,7 @@ import sys
 
 import pytest
 import yaml
+from configmaker.project_format import read_samples
 from openpyxl import Workbook
 
 
@@ -61,7 +62,7 @@ def cli(run, work, *arguments):
     env = dict(os.environ)
     return subprocess.run(
         [sys.executable, "-m", "configmaker.configmaker", str(run),
-         "--libkit", "Kit", "--organism", "Homo sapiens", "--skip-peppy", *arguments],
+         "--libkit", "Kit", "--organism", "Homo sapiens", *arguments],
         cwd=work, env=env, capture_output=True, text=True, timeout=30,
     )
 
@@ -103,9 +104,9 @@ def test_valid_cli_preserves_numeric_identifiers_and_writes_discovery_summary(tm
     assert result.returncode == 0, result.stderr
     config = yaml.safe_load((work / "config.yaml").read_text())
     assert set(config["samples"]) == {"001"}
-    assert config["samples"]["001"]["Sample_ID"] == "001"
-    assert config["samples"]["001"]["External_ID"] == "007"
-    assert config["samples"]["001"]["Sample_Group"] == "control"
+    assert read_samples(work / "samples.tsv")["001"]["Sample_ID"] == "001"
+    assert read_samples(work / "samples.tsv")["001"]["External_ID"] == "007"
+    assert read_samples(work / "samples.tsv")["001"]["Sample_Group"] == "control"
     assert config["read_geometry"] == [86]
     assert config["workflow"] == "rnaseq"
     summary = json.loads((work / "configmaker.analysis-summary.json").read_text())
@@ -201,7 +202,7 @@ def parse_run(tmp_path, kit_source, sample_id="BIO001", wells="A1, A2-A4"):
 
 def parse_cli(run, work, kit_source, *arguments):
     command = [sys.executable, "-m", "configmaker.configmaker", str(run),
-               "--organism", "Homo sapiens", "--skip-peppy"]
+               "--organism", "Homo sapiens"]
     if kit_source == "override":
         command += ["--libkit", "Parse Biosciences Test"]
     return subprocess.run(command + list(arguments), cwd=work, env=dict(os.environ),
@@ -246,7 +247,7 @@ def test_parse_valid_ascii_cli_preserves_wells_and_sample_identities(tmp_path, k
     config = yaml.safe_load((work / "config.yaml").read_text())
     assert config["libprepkit"] == "Parse Biosciences Test"
     assert set(config["samples"]) == {"001"}
-    assert config["samples"]["001"]["Sample_ID"] == "001"
+    assert read_samples(work / "samples.tsv")["001"]["Sample_ID"] == "001"
     assert set(config["wells"]) == {"001"}
     assert config["wells"]["001"]["Sample_ID"] == "001"
     assert config["wells"]["001"]["Wells"] == "A1,A2-A4"

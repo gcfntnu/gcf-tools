@@ -6,7 +6,7 @@ import pandas as pd
 
 from configmaker.validation import _read, validate_inputs
 
-from configmaker.configmaker import (apply_workflow_selection, create_default_config,
+from configmaker.configmaker import (annotation_rows, apply_workflow_selection, create_default_config,
                                     merge_samples_with_submission_form, resolve_project_organism)
 from configmaker.project_config import settings
 from configmaker.libprep import LibprepConfig
@@ -23,7 +23,7 @@ def preview_project_config(project_id, samplesheet, workbook=None, *, libprep_co
         validated = validate_project_workbook(project_id, samplesheet, workbook)
     report = validated.to_dict()
     report.update(kind="config_preview", preview_api_version=1, status="invalid", yaml=None,
-                  runtime_inputs=["FASTQ paths and checksums", "observed run and instrument metadata"])
+                  runtime_inputs=["read_sets with FASTQ paths and checksums", "observed run and instrument metadata"])
     overrides = validated.project_settings.get(project_id, {})
     report["overrides"] = [{"path": ".".join(path), "value": value}
                            for path, value in settings(overrides)]
@@ -51,7 +51,7 @@ def preview_project_config(project_id, samplesheet, workbook=None, *, libprep_co
                                machine=machine, keep_batch=False, subsample=None, PI="NA",
                                contributor=None, title=None, summary="NA")
         resolve_project_organism(args, options, lambda: reads, snapshot=snapshot, overrides=[overrides])
-        samples = {item["sample_id"]: {"Sample_ID": item["sample_id"], "Project_ID": project_id}
+        samples = {item["sample_id"]: {"Sample_ID": item["sample_id"]}
                    for item in validated.summary["planned_samples"]}
         if workbook is None:
             merged = pd.DataFrame.from_dict(samples, orient="index")
@@ -60,7 +60,7 @@ def preview_project_config(project_id, samplesheet, workbook=None, *, libprep_co
             merged, descriptors = merge_samples_with_submission_form(samples, args)
         config = create_default_config(merged, options, args, descriptors=descriptors, planned_reads=reads)
         apply_workflow_selection(config, selection, [overrides])
-        report.update(yaml=yaml.safe_dump(config), status="generated")
+        report.update(yaml=yaml.safe_dump(config), annotations=annotation_rows(merged), status="generated")
     except PhysicalGeometryRequired as error:
         report.update(status="needs_input", missing=str(error))
     except (OSError, ValueError, TypeError, yaml.YAMLError) as error:

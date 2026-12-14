@@ -9,6 +9,7 @@ import sys
 
 import pytest
 import yaml
+from configmaker.project_format import read_samples
 
 from test_project_pairs import A, B, pair, run_info
 from test_validation import customer_row, submission_form
@@ -49,7 +50,7 @@ def invoke(run, work, project, extra=()):
     return subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=30)
 
 
-def test_automatic_pair_selection_generates_different_workflows_peps_and_checksums(flowcell, tmp_path):
+def test_automatic_pair_selection_generates_different_workflows_tables_and_checksums(flowcell, tmp_path):
     run, sources = flowcell
     for project, sample, geometry, organism, workflow in ((A, "ALPHA", [75], "homo_sapiens", "rnaseq"),
                                                         (B, "BETA", [75, 150], "mus_musculus", "chipseq")):
@@ -57,7 +58,6 @@ def test_automatic_pair_selection_generates_different_workflows_peps_and_checksu
         result = invoke(run, work, project)
         assert result.returncode == 0, result.stdout + result.stderr
         config = yaml.safe_load((work / "config.yaml").read_text())
-        pep = yaml.safe_load((work / "pep/pep_config.yaml").read_text())
         summary = json.loads((work / "configmaker.analysis-summary.json").read_text())
         assert list(config["samples"]) == [sample]
         assert config["project_id"] == [project]
@@ -66,17 +66,14 @@ def test_automatic_pair_selection_generates_different_workflows_peps_and_checksu
         assert config["organism"] == organism and config["workflow"] == workflow
         assert workflow + "/" + workflow + ".smk" in (work / "Snakefile").read_text()
         assert all(project in item["path"] for item in config["metadata_inputs"])
-        assert pep["read_geometry"] == geometry and pep["run_read_geometry"] == [75, 150]
-        assert pep["metadata_inputs"] == config["metadata_inputs"]
-        assert pep["samplesheet_options"] == config["samplesheet_options"]
-        assert pep["samplesheet_options"]["SyntheticOption"] == sample.lower()
-        assert pep["libprep_selection"] == config["libprep_selection"]
+        assert config["samplesheet_options"]["SyntheticOption"] == sample.lower()
+        assert list(read_samples(work / "samples.tsv")) == [sample]
         assert summary["metadata_inputs"] == config["metadata_inputs"]
         assert summary["project_ids"] == [project]
         assert summary["samplesheet_options"] == config["samplesheet_options"]
-        value = config["samples"][sample]
-        assert value["R1"].endswith("/" + project + "/" + sample + "_R1.fastq.gz")
-        assert value["R1_md5sum"] == hashlib.md5((run / project / (sample + "_R1.fastq.gz")).read_bytes()).hexdigest()
+        value = config["samples"][sample]["read_sets"][0]["reads"]["R1"]
+        assert value["path"].endswith("/" + project + "/" + sample + "_R1.fastq.gz")
+        assert value["md5"] == hashlib.md5((run / project / (sample + "_R1.fastq.gz")).read_bytes()).hexdigest()
 
 
 def test_explicit_pair_and_effective_geometry_preserve_physical_assertions(flowcell, tmp_path):
@@ -102,9 +99,8 @@ def test_native_reports_and_run_info_without_legacy_stats_initialize_project(flo
                                   "--effective-read-geometry", "75", "--expected-read-geometry", "75"])
     assert result.returncode == 0, result.stdout + result.stderr
     config = yaml.safe_load((work / "config.yaml").read_text())
-    pep = yaml.safe_load((work / "pep/pep_config.yaml").read_text())
-    assert config["read_geometry"] == pep["read_geometry"] == [75]
-    assert config["run_read_geometry"] == pep["run_read_geometry"] == [75, 150]
+    assert config["read_geometry"] == [75]
+    assert config["run_read_geometry"] == [75, 150]
     assert config["workflow"] == "rnaseq"
     assert config["libprep_selection"]["entry"] == "Alpha SE"
     assert list(config["samples"]) == ["ALPHA"]

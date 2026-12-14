@@ -237,14 +237,11 @@ behavior of initializing the available samples, with warnings for absent FASTQs.
 With explicit `-p` selection, every requested source project must have a usable
 contribution across the supplied runs. Several projects in one run are all
 searched, without requiring each project in every run. A wholly absent/unusable
-requested project fails before links/config/PEP are changed. Partial discovery
+requested project fails before links/config and sample table are changed. Partial discovery
 within a contributing source still warns; metadata counts remain planned counts.
 
-`--new-project-id` assigns samples to the analysis while retaining observed
-source assignments in `Src_Project_ID`. Top-level project IDs are lists; default
-experiment titles are text joined with `, `. PEP read tokens resolve to the same
-source paths and ordered checksums as config, including repeated cross-run
-samples and `--keep-batch`; input files and manifests are never renamed.
+`--new-project-id` sets the analysis ID. Each read set retains the source
+project, actual paths and per-file checksums. See [format 1](compatibility.md#project-format-1).
 
 Effective CLI/SampleSheet organisms and organism descriptors use the shared
 [offline resolver](organisms.md). Canonical names/curated aliases normalize;
@@ -294,10 +291,10 @@ copied representative run with isolated state/output paths:
    promptly; the empty lab worksheet should pass when customer coverage is valid.
 4. Run standalone configmaker on copied historical multi-flowcell fixtures, both
    merged and `--keep-batch`. Check sample IDs, per-batch projects, FASTQ links,
-   workflow/kit selection, generated PEP sample metadata and discovery summaries.
+   workflow/kit selection, generated TSV sample metadata and discovery summaries.
 5. Use real representative RNA, single-cell and Parse Biosciences workbooks where
    applicable, including custom column descriptors. Confirm existing downstream
-   gcf-workflows consume the generated configuration/PEP normally.
+   gcf-workflows consume the generated configuration/TSV normally.
 6. Test a failed validation with an existing config and a nonexistent output
    parent; both should show input diagnostics without truncating/creating output.
 
@@ -528,7 +525,7 @@ priority, followed by the embedded project mapping, then CLI arguments in order.
 All layers use the same path protections and recursive merge.
 
 A project may override the analysis workflow with e.g. `workflow: metagenome`.
-The effective workflow names the generated Snakefile include and PEP workflow.
+The effective workflow names the generated Snakefile include.
 The original kit entry and its default workflow remain in `libprep_selection`.
 Choose reference settings explicitly when the kit defaults do not suit the new
 workflow. The workflow handles database compatibility during execution.

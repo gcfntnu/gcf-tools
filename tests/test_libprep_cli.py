@@ -46,7 +46,6 @@ def test_standalone_cli_outside_opt(tmp_path, legacy_run, explicit):
         str(legacy_run),
         "--libkit",
         "Kit",
-        "--skip-peppy",
     ]
     expected = CONTENT
     if explicit:
@@ -91,7 +90,6 @@ def test_standalone_cli_actionable_config_error(tmp_path, legacy_run, problem):
         str(legacy_run),
         "--libkit",
         "Kti" if problem == "unknown" else "Kit",
-        "--skip-peppy",
     ]
     if problem == "hash":
         command += ["--libprep-sha256", "bad"]

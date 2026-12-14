@@ -56,8 +56,8 @@ both script and module forms from an isolated cwd.
 
 | Profile | Scope |
 | --- | --- |
-| `example` | One installed default-PEP [paired example](testdata.md), with retained inputs and outputs |
-| `producer` | Installed paired and Parse cell producers, normal configmaker/PEP consumption, failures and concurrency |
+| `example` | One installed format 1 [paired example](testdata.md), with retained inputs and outputs |
+| `producer` | Installed paired and Parse cell producers, normal configmaker consumption, failures and concurrency |
 | `fast` | API tests and offline/email guard checks |
 | `cli` | Existing real CLI/file tests, including private copies of historical Git inputs |
 | `tests` | Fast plus CLI; no archive build |
@@ -67,10 +67,8 @@ both script and module forms from an isolated cwd.
 | `legacy` | Git-only seven-case historical initialization matrix using installed script and local kit stubs |
 
 `tests/test_*_cli.py` belongs to the CLI tier; other `tests/test_*.py` files belong
-to the fast tier. `test_paired_cli.py` adds paired content and default-PEP coverage
-without rewiring CI. Earlier CLI tests principally use single-end inputs and
-`--skip-peppy`. The legacy profile checks initialization, including PEP emission,
-not valid paired read content, workflow execution or the #62 contract.
+to the fast tier. `test_paired_cli.py` adds paired content and format 1 coverage
+without rewiring CI. The legacy profile checks initialization on historical inputs.
 
 The runner removes ambient `PYTHONPATH`, `PYTHONHOME` and pytest options, disables
 plugin autoload and user site packages, and uses invocation-private temp/cache
@@ -88,7 +86,7 @@ under the [supported producer harness](testdata.md#generate-and-verify-the-suppo
 
 ## Distribution boundary and source testing
 
-The wheel contains the four existing packages, both unchanged script filenames,
+The wheel contains the three runtime packages, both unchanged script filenames,
 `descriptors/default_descriptors.yaml`, `descriptors/ens_org.pkl` and the required
 `descriptors/organisms.json` inventory. Setuptools
 `script-files` preserves the current script/package shadowing protection. The
@@ -184,9 +182,9 @@ and no parsing/identity/CLI rule is changed. See the
 `tests/test_excel_formats.py` writes wholly synthetic .xls/.xlsx workbooks in
 invocation-owned paths and checks actual reader selection, exact text IDs, lab
 precedence, empty-lab fallback, diagnostics, source hashes and the compatibility
-wrapper. `tests/test_excel_formats_cli.py` runs installed default-PEP initialization
+wrapper. `tests/test_excel_formats_cli.py` runs installed format 1 initialization
 with both formats, through discovery and explicit selection, retaining existing
-YAML/PEP value assertions. The BIFF8 writer `xlwt==1.3.0` is test-only (`dev` extra
+YAML and TSV value assertions. The BIFF8 writer `xlwt==1.3.0` is test-only (`dev` extra
 and the exact development baseline); no new runtime writer, binary fixture or
 network acquisition during checks is introduced. Facility-origin workbook
 variants still require separate integration evidence. Python 3.8 support and

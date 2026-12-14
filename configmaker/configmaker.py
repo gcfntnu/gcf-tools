@@ -4,7 +4,6 @@ import copy
 import sys
 import os
 import re
-import glob
 import logging
 import json
 import warnings
@@ -13,8 +12,6 @@ import re
 import pprint
 import shutil
 from pathlib import Path
-from collections.abc import Iterable
-import six
 
 
 import argparse
@@ -32,6 +29,7 @@ if __name__ == "__main__":
     # remove both locations so configmaker.py cannot shadow the package.
     script_dirs = {Path(__file__).resolve().parent, Path(sys.argv[0]).resolve().parent}
     sys.path[:] = [p for p in sys.path if Path(p or os.curdir).resolve() not in script_dirs]
+from configmaker.project_format import discover_read_sets, validate_reads, write_samples
 from configmaker.project_config import merge_settings, read_override_argument
 from configmaker.libprep import LibprepConfig, LibprepConfigError, find_read_geometry, validate_read_geometry
 from configmaker.validation import (validate_inputs, ValidationResult, InputValidationError,
@@ -54,10 +52,6 @@ SEQUENCERS = {
 GCF_WORKFLOWS_SRC = "https://github.com/gcfntnu/gcf-workflows.git"
 
 SNAKEFILE_TEMPLATE = """
-from snakemake.utils import validate, min_version
-
-pepfile:
-    'pep/pep_config.yaml'
 configfile:
     'config.yaml'
 
@@ -175,54 +169,6 @@ def get_project_samples_from_samplesheet(args):
     return result.samples.copy(), result.custom_options.copy(), result.header.copy()
 
 
-def match_fastq(sample_name, project_dir, rel_path=True):
-    """
-    Return fastq files matching a sample name.
-
-    Returns paths relative to project directory
-    """
-    r1_fastq_files, r2_fastq_files, i1_fastq_files = [], [], []
-    for fn in os.listdir(project_dir):
-        if fn == "{}_R1.fastq.gz".format(sample_name):
-            r1_fastq_files.extend([os.path.join(project_dir, fn)])
-        elif fn == "{}_R2.fastq.gz".format(sample_name):
-            r2_fastq_files.extend([os.path.join(project_dir, fn)])
-        elif fn == "{}_I1.fastq.gz".format(sample_name):
-            i1_fastq_files.extend([os.path.join(project_dir, fn)])
-        elif fn == sample_name:
-            r1_fastq_files.extend(glob.glob(os.path.join(project_dir, sample_name, glob.escape(sample_name) + "*_R1_001.fastq.gz")))
-            r2_fastq_files.extend(glob.glob(os.path.join(project_dir, sample_name, glob.escape(sample_name) + "*_R2_001.fastq.gz")))
-            i1_fastq_files.extend(glob.glob(os.path.join(project_dir, sample_name, glob.escape(sample_name) + "*_I1_001.fastq.gz")))
-        elif re.fullmatch(re.escape(sample_name) + r"_S\d+_L\d{3}_R1_001\.fastq\.gz", fn):
-            r1_fastq_files.append(os.path.join(project_dir, os.path.basename(fn)))
-        elif re.fullmatch(re.escape(sample_name) + r"_S\d+_L\d{3}_R2_001\.fastq\.gz", fn):
-            r2_fastq_files.append(os.path.join(project_dir, os.path.basename(fn)))
-        elif re.fullmatch(re.escape(sample_name) + r"_S\d+_L\d{3}_I1_001\.fastq\.gz", fn):
-            i1_fastq_files.append(os.path.join(project_dir, os.path.basename(fn)))
-        elif re.fullmatch(re.escape(sample_name) + r"_S\d+_R1_001\.fastq\.gz", fn):
-            r1_fastq_files.append(os.path.join(project_dir, os.path.basename(fn)))
-        elif re.fullmatch(re.escape(sample_name) + r"_S\d+_R2_001\.fastq\.gz", fn):
-            r2_fastq_files.append(os.path.join(project_dir, os.path.basename(fn)))
-        elif re.fullmatch(re.escape(sample_name) + r"_S\d+_I1_001\.fastq\.gz", fn):
-            i1_fastq_files.append(os.path.join(project_dir, os.path.basename(fn)))
-            
-    if (len(r1_fastq_files) == 0) and (len(r2_fastq_files) == 0):
-        warn_msg = "Failed to match sample: {} with any fastq files in {}".format(sample_name, project_dir)
-        logger.warning(warn_msg)
-        return None, None, None
-    
-    r1_fastq_files = sorted(r1_fastq_files)
-    r2_fastq_files = sorted(r2_fastq_files)
-    i1_fastq_files = sorted(i1_fastq_files)
-    if rel_path:
-        upstream_pth = os.path.dirname(os.path.dirname(project_dir))
-        r1_fastq_files = [os.path.relpath(x, upstream_pth) for x in r1_fastq_files]
-        r2_fastq_files = [os.path.relpath(x, upstream_pth) for x in r2_fastq_files]
-        i1_fastq_files = [os.path.relpath(x, upstream_pth) for x in i1_fastq_files]
-
-    return r1_fastq_files, r2_fastq_files, i1_fastq_files
-
-
 def _discover_samples(df, args, keep_batch=False):
     """Keep each observed read associated with its selected run and source project."""
     sample_dict = {}
@@ -237,28 +183,16 @@ def _discover_samples(df, args, keep_batch=False):
                            and Path(record["_file"]).parent == Path(runfolder) for record in selected_rows):
                     continue
             project_dir = os.path.join(runfolder, project_id)
-            r1, r2, i1 = match_fastq(row.Sample_ID, project_dir)
-            if not r1 and not r2:
+            records = discover_read_sets(project_dir, row.Sample_ID)
+            if not records:
+                logger.warning("Failed to match sample %s with any FASTQ files in %s", row.Sample_ID, project_dir)
                 continue
-            flowcell = Path(runfolder).name
-            batch = flowcell.split("_")[-1]
+            batch = records[0]["flowcell_id"]
             sample_id = "{}_{}".format(row.Sample_ID, batch) if keep_batch else row.Sample_ID
-            sample = sample_dict.setdefault(sample_id, {"R1": [], "R2": [], "Project_ID": [],
-                                                        "Sample_ID": sample_id, "Flowcell_Name": [], "Flowcell_ID": []})
+            sample = sample_dict.setdefault(sample_id, {"Sample_ID": sample_id, "read_sets": []})
             if keep_batch:
                 sample["Src_Sample_ID"] = row.Sample_ID
-            sample["R1"].extend(r1 or [])
-            sample["R2"].extend(r2 or [])
-            if i1:
-                sample.setdefault("I1", []).extend(i1)
-            count = len(r1 or r2)
-            sample["Project_ID"].extend([project_id] * count)
-            sample["Flowcell_Name"].extend([flowcell] * count)
-            sample["Flowcell_ID"].extend([batch] * count)
-    for sample in sample_dict.values():
-        for key, value in sample.items():
-            if isinstance(value, list):
-                sample[key] = ",".join(value)
+            sample["read_sets"].extend(records)
     return sample_dict
 
 
@@ -271,24 +205,9 @@ def find_samples_batch(df, args):
 
 
 def find_samples_test(df, args):
-    sample_dict = {}
-    validation = getattr(args, "_validation", None)
-    planned = {item["sample_id"]: item for item in validation.summary["planned_samples"]} if validation else None
-    for row in df.itertuples(index=False):
-        batches = args.runfolders if args.keep_batch else [args.runfolders[0]]
-        for runfolder in batches:
-            flowcell = Path(runfolder).name
-            sid = row.Sample_ID + "_" + flowcell.split("_")[-1] if args.keep_batch else row.Sample_ID
-            if planned is not None and sid not in planned:
-                continue
-            project_ids = planned[sid]["project_ids"] if planned is not None else row.Project_ID
-            sample_dict[sid] = {
-                "R1": "{}_R1.fastq.gz".format(row.Sample_ID),
-                "R2": "{}_R2.fastq.gz".format(row.Sample_ID),
-                "Project_ID": ",".join(project_ids), "Sample_ID": sid,
-                "Flowcell_Name": flowcell, "Flowcell_ID": flowcell.split("_")[-1],
-            }
-    return sample_dict
+    """Metadata-only test mode has no discovered reads."""
+    return {item["sample_id"]: {"Sample_ID": item["sample_id"]}
+            for item in args._validation.summary["planned_samples"]}
 
 
 from configmaker.columns import _customer_column_mapper, _lab_column_mapper, _demux_column_mapper
@@ -348,41 +267,39 @@ def merge_samples_with_submission_form(sample_dict, args):
                                  libkit=getattr(args, "libkit", None))
     if not result.ok:
         raise InputValidationError(result)
-    merge = result.metadata.copy()
-    desc = copy.deepcopy(result.descriptors)
+    # Project membership comes from the sequencing sheet. Source projects belong
+    # to individual read sets, not to comma-joined sample annotations.
+    merge = result.metadata.drop(columns=["Project_ID"], errors="ignore")
     check_existence_of_samples(sample_dict.keys(), merge)
-    sample_df = pd.DataFrame.from_dict(sample_dict, orient="index")
-    if "Project_ID" in sample_df.columns and "Project_ID" in merge:
-        # use Project_ID from samplesheet over sample-submission-form
-        merge = merge.drop("Project_ID", axis=1)
+    sample_df = pd.DataFrame.from_records([
+        {k: v for k, v in sample.items() if k in ("Sample_ID", "Src_Sample_ID")}
+        for sample in sample_dict.values()
+    ])
     sample_df = sample_df.merge(merge.reset_index(drop=True), on="Sample_ID", how="left", validate="one_to_one")
-    sample_df.reset_index()
     sample_df.index = sample_df["Sample_ID"]
+    desc = descriptors.add_default_descriptors(sample_df, copy.deepcopy(result.descriptors))
+    # Infer descriptor properties on a copy. The validated, joined cells win,
+    # even when their spelling disagrees with the descriptor's inferred type.
+    _, desc = descriptors.infer_by_descriptor(sample_df.drop(columns=["Sample_ID", "Src_Sample_ID"], errors="ignore"), desc)
+    return descriptors.order_columns_by_descriptors(sample_df, desc), desc
 
-    if args.new_project_id:
-        sample_df = sample_df.rename(columns={"Project_ID": "Src_Project_ID"})
-        sample_df["Project_ID"] = args.new_project_id
 
-    desc = descriptors.descriptors.add_default_descriptors(sample_df, desc)
-    # Descriptor inference sanitizes strings, including IDs; identity fields
-    # must retain exactly the values already accepted by metadata preflight.
-    identities = sample_df[[c for c in ("Sample_ID", "Src_Sample_ID", "Project_ID", "Src_Project_ID") if c in sample_df]].copy()
-    sample_df, desc = descriptors.descriptors.infer_by_descriptor(sample_df.drop(columns=identities.columns), desc)
-    for column in identities:
-        sample_df[column] = identities[column]
-    sample_df.index = sample_df["Sample_ID"]
-    sample_df = descriptors.descriptors.order_columns_by_descriptors(sample_df, desc)
-    if "Organism" in sample_df.columns:
-        if len(set(sample_df.Organism.values)) == 1:  # single customer org
-            if args.organism is not None and resolve_organism(sample_df.Organism.iloc[0]).status in ('resolved', 'missing'):
-                sample_df["Organism"] = args.organism
-            elif args.organism is None:
-                # if org is N/A in samplesheet but single org in sample_df
-                #args.organism = list(sample_df.Organism)[0]
-                customer_org = list(sample_df.Organism)[0]
-                logger.warning("Organism is N/A in samplesheet with customer Organsim columns has one value: {}\n....keeping N/A".format(customer_org))
-                
-    return sample_df, desc
+def cell_text(value):
+    if pd.isna(value):
+        return ""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def annotation_rows(frame):
+    columns = ["Sample_ID"] + [c for c in frame if c != "Sample_ID"]
+    return {sid: {c: cell_text(row[c]) for c in columns}
+            for sid, row in frame.to_dict(orient="index").items()}
 
 
 def check_existence_of_samples(samples, df):
@@ -430,14 +347,16 @@ def find_fastq_md5sums(runfolders, project_id):
         manifest = Path(runfolder) / "md5sum_{}_fastq.txt".format(pid)
         if not manifest.is_file():
             continue
-        frame = pd.read_table(manifest, header=None, sep=r"\s+", names=["md5sum", "filename"])
-        for digest, filename in frame.itertuples(index=False, name=None):
-            path = Path(str(filename).lstrip("*"))
-            # Manifests may use absolute, project-relative or basename-only paths.
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            digest, filename = line.split(maxsplit=1)
+            path = Path(filename.lstrip("*"))
             parts = path.parts
-            relative = Path(*parts[parts.index(pid) + 1:]) if pid in parts else Path(path.name)
+            relative = Path(*parts[parts.index(pid) + 1:]) if pid in parts else path
             key = str(Path(Path(runfolder).name) / pid / relative)
-            checksums[key] = digest
+            if checksums.setdefault(key, digest) != digest:
+                raise ValueError(f"Conflicting checksums for {key}")
             basenames.setdefault(path.name, set()).add(digest)
     if not checksums:
         logger.warning("No source FASTQ checksum manifests found")
@@ -446,11 +365,10 @@ def find_fastq_md5sums(runfolders, project_id):
     return checksums
 
 
-def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptors=None, write_yaml=False, md5sums=None, *, planned_reads=None):
+def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptors=None, write_yaml=False, md5sums=None, *, planned_reads=None, discovered=None):
     """
     create configuration dictionary
     """
-    samples = merged_samples.to_dict(orient="index")
     config = {}
     project_ids = list(dict.fromkeys(args.project_id))
 
@@ -507,53 +425,30 @@ def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptor
         config["experiment_title"] = ", ".join(config["project_id"])
     if args.summary is not None:
         config["experiment_summary"] = args.summary
-    batch = {}
-    if args.keep_batch:
-        batch["name"] = "Flowcell_ID"
-        config['multiple_flowcells'] = False
-    else:
-        batch["method"] = "skip"
-        if 'Flowcell_ID' in merged_samples and any(merged_samples.Flowcell_ID.str.contains(',')):
-            config['multiple_flowcells'] = True
-        else:
-            config['multiple_flowcells'] = False
-    
-    quant = {"batch": batch}
-    config["quant"] = quant
-
+    config["quant"] = {"batch": {"method": "skip"}}
+    config["multiple_flowcells"] = False
     if fastq_dir:
         config["fastq_dir"] = fastq_dir
-
     if descriptors:
-        current_col_names = set()
-        for k, v in samples.items():
-            for n in v.keys():
-                current_col_names.add(n)
-        keys = current_col_names.intersection(descriptors.keys())
-        config["descriptors"] = {}
-        for k in keys:
-            if k in descriptors:
-                if descriptors[k]:
-                    config["descriptors"][k] = descriptors[k]
+        config["descriptors"] = {key: descriptors[key] for key in merged_samples if descriptors.get(key)}
 
-    config["samples"] = {}
-    for sample_id, col in samples.items():
-        config["samples"][sample_id] = {}
-        for col_name, val in col.items():
-            if isinstance(val, Iterable) and not isinstance(val, six.string_types):
-                #stringify if list
-                val = list(map(str, val))
-            else:
-                val = str(val)
-            config["samples"][sample_id][col_name] = val
-
-            if col_name in ["R1", "R2", "I1"] and md5sums is not None:
-                path_keys = any("/" in key for key in md5sums)
-                md5 = [md5sums.get(i if path_keys else os.path.basename(i)) for i in val.split(',')]
-                if md5 and val and all(md5):
-                    config["samples"][sample_id][col_name+ "_md5sum"] = ','.join(md5) 
-                elif val:
-                    logger.warning("Incomplete source checksums for sample %s %s; omitting this checksum attribute", sample_id, col_name)
+    if discovered is None:
+        # A preview carries planned IDs and literal annotations separately from
+        # the execution-only read sets. It cannot pass runnable validation.
+        config["samples"] = {sid: {} for sid in merged_samples.index}
+    else:
+        config["project_format"] = 1
+        config["samples"] = {}
+        for sid, sample in discovered.items():
+            records = copy.deepcopy(sample["read_sets"])
+            if len({r["flowcell_id"] for r in records}) > 1:
+                config["multiple_flowcells"] = True
+            for record in records:
+                for read in record["reads"].values():
+                    if md5sums and read["path"] in md5sums:
+                        read["md5"] = md5sums[read["path"]]
+            config["samples"][sid] = {"read_sets": records}
+        validate_reads(config)
 
     if (planned_reads is None or validation is None or validation.forms) and any(
             str(kit).startswith("Parse Biosciences") for kit in (opts.get("Libprep", ""), config.get("libprepkit", ""))):
@@ -584,20 +479,19 @@ def create_fastq_dir(sample_dict, args, output_dir=None, overwrite=True):
     """
     Symlink fastq files into project specific names and destinations
     """
-    if args.skip_create_fastq_dir:
+    if args.skip_create_fastq_dir or args.test:
         return None
     default_fastq_dir = output_dir or os.path.join("data", "raw", "fastq")
     if os.path.exists(default_fastq_dir) and overwrite:
         shutil.rmtree(default_fastq_dir)
     os.makedirs(default_fastq_dir, exist_ok=True)
 
-    if args.test:
-        return default_fastq_dir
-    roots = {Path(run).name: Path(run).parent for run in args.runfolders}
+    roots = {Path(run).name: Path(run).absolute().parent for run in args.runfolders}
     for sample in sample_dict.values():
-        for read in ("R1", "R2", "I1"):
-            for relative in filter(None, sample.get(read, "").split(",")):
-                src = roots[Path(relative).parts[0]] / relative
+        for record in sample["read_sets"]:
+            for read in record["reads"].values():
+                relative = read["path"]
+                src = roots[record["run"]] / relative
                 dst = Path(default_fastq_dir) / relative
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if not dst.is_symlink():
@@ -656,7 +550,7 @@ def project_summary(config, output="config.yaml", validation=None):
     """Persist analysis-time FASTQ discovery, separate from metadata preflight."""
     samples = []
     for sid, info in config["samples"].items():
-        flowcells = sorted(set(filter(None, info.get("Flowcell_Name", "").split(","))))
+        flowcells = sorted({r["run"] for r in info.get("read_sets", [])})
         samples.append({"sample_id": sid, "flowcells": flowcells})
     planned = {item["sample_id"] for item in validation.summary["planned_samples"]} if validation else set(config["samples"])
     report = {"schema_version": 1, "kind": "fastq_discovery", "samples": samples,
@@ -684,6 +578,8 @@ def project_summary(config, output="config.yaml", validation=None):
 def check_input(args):
     logger.debug("running check_input ...")
     dirs, ids, samplesheets, submission_forms = [], [], [], []
+    if len({Path(p).name for p in args.runfolders}) != len({Path(p).resolve() for p in args.runfolders}):
+        raise ValueError("Ambiguous FASTQ sources: different run folders have the same name")
     requested = list(dict.fromkeys(args.project_id or []))
     args._requested_project_ids = requested
     args._samplesheet_override = args.samplesheet is not None
@@ -871,10 +767,6 @@ def parse_args(argv=None):
                         action="store_true",
                         help="Skip creation of fastq dir and symlink fastq files",
                         )
-    parser.add_argument("--skip-peppy",
-                        action="store_true",
-                        help="Skip creation of a peppy project"
-                        )
     parser.add_argument("--keep-batch",
                         action="store_true",
                         help="Sample names will be made unique for each batch.",
@@ -948,24 +840,26 @@ def main(argv=None):
             sample_dict = find_samples(samples_df, args)
         if not sample_dict:
             raise ValueError("FASTQ discovery failed: no matching FASTQs were found for {} planned sample(s). Check runfolders, project directories and Sample_ID spelling. Metadata preflight passed.".format(validation.summary["planned_sample_count"]))
-        observed = {pid for sample in sample_dict.values() for pid in sample["Project_ID"].split(",")}
+        observed = {r["project_id"] for sample in sample_dict.values() for r in sample.get("read_sets", [])}
         missing = [pid for pid in args._requested_project_ids if pid not in observed]
-        if missing:
+        if missing and not args.test:
             raise ValueError("Requested source project(s) have no usable selected FASTQs: {}. Check SampleSheet assignments and source files.".format(", ".join(missing)))
         merged_samples, desc = merge_samples_with_submission_form(sample_dict, args)
-        fastq_dir = create_fastq_dir(sample_dict, args)
         md5sums = find_fastq_md5sums(args.runfolders, args.project_id)
-        config = create_default_config(merged_samples, custom_opts, args, fastq_dir=fastq_dir, descriptors=desc, md5sums=md5sums)
+        config = create_default_config(merged_samples, custom_opts, args, descriptors=desc, md5sums=md5sums,
+                                       discovered=None if args.test else sample_dict)
+        fastq_dir = create_fastq_dir(sample_dict, args)
+        if fastq_dir:
+            config["fastq_dir"] = fastq_dir
         config = add_workflow(config, libprep_config=selected_libprep,
                               expected_sha256=args.libprep_sha256,
                               expected_entry=args.libprep_entry,
                               expected_read_geometry=args.expected_read_geometry, overrides=overrides)
         with open(args.output, "w") as output:
             yaml.safe_dump(config, output)
-        if not args.skip_peppy:
-            import peppy_support
-            peppy_support.create_peppy(config, output_dir="pep")
-        project_summary(config, args.output, validation)
+        write_samples("samples.tsv", annotation_rows(merged_samples))
+        if not args.test:
+            project_summary(config, args.output, validation)
         return 0
     except (InputValidationError, LibprepConfigError, OSError, RuntimeError, ValueError) as error:
         logger.error("%s", error)

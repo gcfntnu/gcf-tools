@@ -128,7 +128,7 @@ def order_columns_by_descriptors(df, desc):
     placement = []
     for col in df.columns:
         p = desc.get(col, {}).get('placement', 1000)
-        placement.append(p)
+        placement.append(float(p))
     order = [i[0] for i in sorted(enumerate(placement), key=lambda x:x[1])]
     df = df.iloc[:,order]
     return df

@@ -1,5 +1,4 @@
 """Installed script/module workers and normal configmaker/PEP; no workflows."""
-import csv
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +8,7 @@ import sys
 
 import pytest
 import yaml
+from configmaker.project_format import read_samples
 
 from parse_fixture import parse_source
 from producer_fixture import PROJECT, RUN, contents, records
@@ -20,7 +20,7 @@ def command(fixture, output, module=False):
                      "--parse-cells", str(fixture[2]), "--output", str(output)]
 
 
-def test_parse_installed_workers_then_normal_pep(tmp_path):
+def test_parse_installed_workers_then_format_one(tmp_path):
     fixture = parse_source(tmp_path / "input")
     before = contents(fixture[0])
     outputs = []
@@ -49,15 +49,13 @@ def test_parse_installed_workers_then_normal_pep(tmp_path):
     assert config["wells"]["1"]["Wells"] == "B1-B2"
     assert config["quant"]["method"] == "splitpipe"
     assert config["quant"]["kit"] == "WT" and config["quant"]["chemistry"] == "v4"
-    pep = yaml.safe_load((work / "pep/pep_config.yaml").read_text())
-    table = list(csv.DictReader((work / "pep/sample_table.csv").open()))
-    for row in table:
-        for mate in ("R1", "R2"):
-            relative = pep["sample_modifiers"]["derive"]["sources"][row[mate]].format(**row)
-            actual = work / config["fastq_dir"] / relative
+    assert list(read_samples(work / "samples.tsv")) == list(config["samples"])
+    for sample in config["samples"].values():
+        for role in ("R1", "R2"):
+            read = sample["read_sets"][0]["reads"][role]
+            actual = work / config["fastq_dir"] / read["path"]
             assert actual.is_file()
-            assert config["samples"][row["sample_name"]][mate] == relative
-            assert hashlib.md5(actual.read_bytes()).hexdigest() == row[mate + "_md5sum"]
+            assert hashlib.md5(actual.read_bytes()).hexdigest() == read["md5"]
     assert contents(fixture[0]) == before
 
 

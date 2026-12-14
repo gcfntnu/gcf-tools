@@ -1,5 +1,4 @@
 """Synthetic installed-command regressions for analysis/source identity (#41)."""
-import csv
 import gzip
 import hashlib
 import json
@@ -10,6 +9,7 @@ import sys
 
 import pytest
 import yaml
+from configmaker.project_format import read_samples
 from openpyxl import load_workbook
 
 from test_paired_cli import FIXTURE, PROJECT, RUN, contents
@@ -61,18 +61,12 @@ def invoke(runs, work, projects, *options):
                           cwd=work, capture_output=True, text=True, timeout=30)
 
 
-def read_rows(path):
-    with path.open() as handle:
-        return list(csv.DictReader(handle))
-
-
 def assert_provenance(root, work, assignments, override, batch):
     config = yaml.safe_load((work / "config.yaml").read_text())
-    pep = yaml.safe_load((work / "pep/pep_config.yaml").read_text())
     expected_projects = list(dict.fromkeys(pid for run in assignments for pid in run.values()))
-    assert config["project_id"] == pep["project_id"] == ([ANALYSIS] if override else expected_projects)
+    assert config["project_id"] == ([ANALYSIS] if override else expected_projects)
     if override:
-        assert config["src_project_id"] == pep["src_project_id"] == expected_projects
+        assert config["src_project_id"] == expected_projects
     expected = {}
     for number, selected in enumerate(assignments):
         run = f"99010{number + 1}_SYNTHETIC_000{number + 1}_ABATCH{number + 1}"
@@ -80,33 +74,24 @@ def assert_provenance(root, work, assignments, override, batch):
             effective = f"{sid}_ABATCH{number + 1}" if batch else sid
             expected.setdefault(effective, []).append((run, pid, sid))
     assert set(config["samples"]) == set(expected)
-    samples = {row["sample_name"]: row for row in read_rows(work / "pep/sample_table.csv")}
-    subsamples = read_rows(work / "pep/subsample_table.csv") if "subsample_table" in pep else []
+    samples = read_samples(work / "samples.tsv")
+    assert list(samples) == list(config["samples"])
     for sid, contributions in expected.items():
-        entry = config["samples"][sid]
-        assert entry["Sample_ID"] == sid
-        assert entry["Concentration"] == str(float(int(contributions[-1][0].split("_")[2]) + 10))
-        assert entry["Project_ID"] == (ANALYSIS if override else ",".join(p for _, p, _ in contributions))
-        if override:
-            assert entry["Src_Project_ID"] == ",".join(p for _, p, _ in contributions)
+        assert samples[sid]["Concentration"] == str(int(contributions[-1][0].split("_")[2]) + 10)
         if batch:
-            assert entry["Src_Sample_ID"] == contributions[0][2]
-        rows = [dict(samples[sid], **row) for row in subsamples if row["sample_name"] == sid] or [samples[sid]]
-        for mate in (1, 2):
-            key = f"R{mate}"
-            paths = [f"{run}/{pid}/{raw}_{key}.fastq.gz" for run, pid, raw in contributions]
-            assert entry[key].split(",") == paths
-            # Resolve the PEP independently, including the sample/subsample join.
-            resolved = [pep["sample_modifiers"]["derive"]["sources"][row[key]].format(**row) for row in rows]
-            assert resolved == paths
-            digests = []
-            for relative in paths:
+            assert samples[sid]["Src_Sample_ID"] == contributions[0][2]
+        records = config["samples"][sid]["read_sets"]
+        assert len(records) == len(contributions)
+        for record, (run, pid, raw) in zip(records, contributions):
+            assert record["run"] == run and record["project_id"] == pid
+            assert record["flowcell_id"] == run.split("_")[-1]
+            for role in ("R1", "R2"):
+                relative = f"{run}/{pid}/{raw}_{role}.fastq.gz"
                 link = work / config["fastq_dir"] / relative
                 assert link.is_file() and link.resolve() == (root / relative).resolve()
-                digests.append(hashlib.md5((root / relative).read_bytes()).hexdigest())
-            assert entry[key + "_md5sum"].split(",") == digests
-            assert [row[key + "_md5sum"] for row in rows] == digests
-    return config, pep
+                assert record["reads"][role] == {
+                    "path": relative, "md5": hashlib.md5((root / relative).read_bytes()).hexdigest()}
+    return config
 
 
 @pytest.mark.parametrize("override", [False, True])
@@ -118,8 +103,8 @@ def test_single_project_identity_and_text_title(tmp_path, override, title):
     options = (["-P", ANALYSIS] if override else []) + (["--title", title] if title else [])
     result = invoke(runs, work, [PROJECT], *options)
     assert result.returncode == 0, result.stdout + result.stderr
-    config, pep = assert_provenance(root, work, assignments, override, False)
-    assert config["experiment_title"] == pep["experiment_title"] == (title or (ANALYSIS if override else PROJECT))
+    config = assert_provenance(root, work, assignments, override, False)
+    assert config["experiment_title"] == (title or (ANALYSIS if override else PROJECT))
     assert contents(root) == before
 
 
@@ -137,8 +122,8 @@ def test_combined_sources_paths_checksums_and_metadata(tmp_path, assignments, ov
     projects = list(dict.fromkeys(pid for selected in assignments for pid in selected.values()))
     result = invoke(runs, work, projects, *(["-P", ANALYSIS] if override else []), *(["--keep-batch"] if batch else []))
     assert result.returncode == 0, result.stdout + result.stderr
-    config, pep = assert_provenance(root, work, assignments, override, batch)
-    assert config["experiment_title"] == pep["experiment_title"] == ", ".join([ANALYSIS] if override else projects)
+    config = assert_provenance(root, work, assignments, override, batch)
+    assert config["experiment_title"] == ", ".join([ANALYSIS] if override else projects)
     assert contents(root) == before
 
 
@@ -173,8 +158,8 @@ def test_partial_discovery_keeps_observed_source_assignment(tmp_path):
     result = invoke(runs, work, [PROJECT, SECOND], "-P", ANALYSIS)
     assert result.returncode == 0, result.stdout + result.stderr
     config = yaml.safe_load((work / "config.yaml").read_text())
-    assert config["samples"]["001"]["Src_Project_ID"] == PROJECT
-    assert config["samples"]["001A"]["Src_Project_ID"] == SECOND
+    assert config["samples"]["001"]["read_sets"][0]["project_id"] == PROJECT
+    assert config["samples"]["001A"]["read_sets"][0]["project_id"] == SECOND
     assert "001" in result.stderr and "fastq" in result.stderr.lower()
     summary = json.loads((work / "configmaker.analysis-summary.json").read_text())
     assert summary["sample_count"] == summary["planned_sample_count"] == 2
@@ -201,14 +186,74 @@ def test_discovered_lane_paths_are_not_reconstructed_from_analysis_names(tmp_pat
     result = invoke(runs, work, [PROJECT], "-P", ANALYSIS, *(["--keep-batch"] if batch else []))
     assert result.returncode == 0, result.stdout + result.stderr
     config = yaml.safe_load((work / "config.yaml").read_text())
-    pep = yaml.safe_load((work / "pep/pep_config.yaml").read_text())
-    sample = read_rows(work / "pep/sample_table.csv")[0]
-    rows = [dict(sample, **row) for row in read_rows(work / "pep/subsample_table.csv")]
-    entry = next(iter(config["samples"].values()))
-    for read, paths in expected.items():
-        assert entry[read].split(",") == paths
-        assert [pep["sample_modifiers"]["derive"]["sources"][row[read]].format(**row) for row in rows] == paths
-        assert entry[read + "_md5sum"].split(",") == [row[read + "_md5sum"] for row in rows]
-        for path in paths:
+    records = next(iter(config["samples"].values()))["read_sets"]
+    assert [record["lane"] for record in records] == ["L001", "L002"]
+    for role, paths in expected.items():
+        assert [r["reads"][role]["path"] for r in records] == paths
+        for record, path in zip(records, paths):
             assert (work / config["fastq_dir"] / path).resolve() == root / path
+            assert record["reads"][role]["md5"] == hashlib.md5((root / path).read_bytes()).hexdigest()
     assert contents(root) == before
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("paired,merged", [(True, False), (False, False), (True, True)])
+def test_three_contributions(tmp_path, batch, paired, merged):
+    from format_one import make_runs, PROJECTS
+
+    runs = make_runs(tmp_path, paired=paired, merged=merged, kit="Synthetic")
+    work = tmp_path / "work"
+    kit = work / "src/gcf-workflows/libprep.config"
+    kit.parent.mkdir(parents=True)
+    kit.write_text("Synthetic PE:\n  workflow: default\n  library_layout: paired\n"
+                   "Synthetic SE:\n  workflow: default\n  library_layout: single\n")
+    result = invoke(runs, work, PROJECTS, "-P", ANALYSIS, *(["--keep-batch"] if batch else []))
+    assert result.returncode == 0, result.stderr
+    config = yaml.safe_load((work / "config.yaml").read_text())
+    table = read_samples(work / "samples.tsv")
+    assert list(table) == list(config["samples"])
+    assert "name" not in config["quant"]["batch"]
+    assert config["project_id"] == [ANALYSIS]
+    contributions = [("A", None), ("B", None)] if merged else [("A", "L001"), ("A", "L002"), ("B", "L001")]
+    for sid in (["sample1_A", "sample1_B"] if batch else ["sample1"]):
+        expected = [(fc, lane) for fc, lane in contributions if not batch or sid.endswith(fc)]
+        sets = config["samples"][sid]["read_sets"]
+        assert [(r["flowcell_id"], r.get("lane")) for r in sets] == expected
+        assert table[sid]["Submitted_Batch"] == "batch-" + expected[-1][0]
+        if batch:
+            assert table[sid]["Src_Sample_ID"] == "sample1"
+        for record, (fc, lane) in zip(sets, expected):
+            run, pid = runs["AB".index(fc)], PROJECTS["AB".index(fc)]
+            assert record["run"] == run.name and record["project_id"] == pid
+            assert ("lane" in record) == bool(lane)
+            roles = {"R1", "R2"} if paired else {"R1"}
+            if lane == "L002":
+                roles.add("I1")
+            assert set(record["reads"]) == roles
+            for role, read in record["reads"].items():
+                name = f"sample1_S1_{lane}_{role}_001.fastq.gz" if lane else f"sample1_{role}.fastq.gz"
+                src = run / pid / name
+                assert read["path"] == str(src.relative_to(tmp_path))
+                assert (work / config["fastq_dir"] / read["path"]).resolve() == src
+                if lane == "L002" and role == "R2":
+                    assert "md5" not in read
+                else:
+                    assert read["md5"] == hashlib.md5(src.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("damage", ["missing", "wrong_lane", "orphan_index"])
+def test_unpaired_discovery_refuses_before_links(tmp_path, damage):
+    from format_one import make_runs
+    runs = make_runs(tmp_path, kit="Synthetic")
+    work = tmp_path / "work"
+    shutil.copytree(FIXTURE / "workflow", work / "src/gcf-workflows")
+    path = runs[0] / PROJECT / "sample1_S1_L001_R2_001.fastq.gz"
+    if damage == "missing":
+        path.unlink()
+    elif damage == "wrong_lane":
+        path.rename(path.with_name(path.name.replace("L001", "L003")))
+    else:
+        path.with_name("sample1_S1_L003_I1_001.fastq.gz").write_bytes(path.read_bytes())
+    result = invoke(runs[:1], work, [PROJECT])
+    assert result.returncode == 2 and "sample1" in result.stderr and "R1" in result.stderr
+    assert not (work / "data").exists()

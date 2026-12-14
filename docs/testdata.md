@@ -18,13 +18,13 @@ checkout or unpacked source archive:
 python3.11 scripts/dev.py check example
 ```
 
-The command uses the prepared installed `configmaker.py`, normal PEP enabled,
+The command uses the prepared installed `configmaker.py`, project format 1,
 from a fresh analysis working directory outside the checkout. The harness blocks
 network and SMTP, including subprocesses. The printed artifact directory contains
 `pytest-tmp/test_paired_example_installed_0/`, with:
 
 - `input/`: a private copy of the synthetic inputs and local workflow stub;
-- `analysis/`: config.yaml, Snakefile, PEP, discovery JSON/log, workflow copy and
+- `analysis/`: config.yaml, Snakefile, TSV, discovery JSON/log, workflow copy and
   live FASTQ symlinks;
 - `cli-transcript.txt`: stdout/stderr from the installed command.
 
@@ -47,14 +47,13 @@ The invented project `GCF-2099-001` has samples `001`, `001A`, and `CTRL`, each 
 
 | Sample | External ID | Group | Customer concentration | Lab concentration | Emitted concentration |
 | --- | --- | --- | --- | --- | --- |
-| `001` | `007` | control | 10 | 11 | string `11.0` |
-| `001A` | `008` | treated | 20 | 22 | string `22.0` |
-| `CTRL` | `009` | control | 30 | 33 | string `33.0` |
+| `001` | `007` | control | 10 | 11 | string `11` |
+| `001A` | `008` | treated | 20 | 22 | string `22` |
+| `CTRL` | `009` | control | 30 | 33 | string `33` |
 
-The concentration descriptor is numeric; configmaker converts to float and then
-serializes sample values as strings. Lab values win under the existing workbook
+The concentration descriptor is numeric. The TSV retains the winning cells. Lab values win under the existing workbook
 contract. IDs remain strings, including leading zeros. Expected global values
-include list-valued project/title, integer read geometry `[75, 150]`, workflow
+include a project list and text title, integer read geometry `[75, 150]`, workflow
 `rnaseq`, library layout `paired`, kit `Synthetic`, and default subsampling `skip`.
 These are explicit assertions, not golden output regenerated through configmaker.
 
@@ -62,13 +61,11 @@ The independent oracle reads complete four-line FASTQ records, checks sequence
 and quality lengths, exact sample/mate/ordinal IDs, 24 pairs in order and distinct
 sequences. Corruption checks demonstrate rejection of wrong mate identity,
 missing records and truncated qualities. It recalculates MD5 from compressed
-bytes and checks filename associations and propagation into config/PEP. Configmaker
+bytes and checks filename associations and per-file propagation into YAML. Configmaker
 itself only propagates supplied MD5 values; it does not validate FASTQ content.
 
-The example verifies default PEP CSV tokens and expands the exported source
-patterns using the CSV rows, checking the resulting paths against config paths
-and live symlink targets. It does not run the peppy library or Snakemake. This
-single-flowcell profile correctly has no subsample table. JSON summary schema,
+The example checks the ordered read sets against live symlinks. The local kit
+stub has no scientific rules. JSON summary schema,
 planned/discovered identities and counts are asserted. Source bytes are checked
 before and after initialization. Invalid-metadata checks cover the early no-write
 boundary; empty discovery fails and partial discovery retains only available
@@ -110,7 +107,7 @@ an explicit error if executed: it provides no scientific processing.
 ## Generate and verify the supported profiles
 
 After setup, this command creates fresh tiny sources, runs the installed producer,
-and consumes its output through installed configmaker with normal PEP enabled:
+and consumes its output through installed configmaker with project format 1:
 
 ```bash
 python3.11 scripts/dev.py check producer
@@ -125,7 +122,7 @@ These checks invoke the real installed commands. The paired source comes from th
 independent fixture generator; the Parse source is separately constructed by
 `tests/parse_fixture.py`. Both use invented metadata and sequences. They assert
 retained identities/order/counts, original source bytes, complete MD5 propagation,
-config values and PEP-derived paths that resolve to the produced files. Script
+config values and read-set paths that resolve to the produced files. Script
 and module coverage also checks equivalent results. The copied workflow trees
 are initialization-only stubs; no scientific workflow is executed.
 
@@ -146,7 +143,7 @@ if not checks:
 work = max(checks, key=lambda p: p.stat().st_mtime_ns).parent
 print('Check evidence:', work)
 for pattern in ('**/testdata.provenance.json', '**/analysis/config.yaml',
-                '**/analysis/pep/sample_table.csv', '**/*transcript.txt'):
+                '**/analysis/samples.tsv', '**/*transcript.txt'):
     for path in sorted((work / 'pytest-tmp').glob(pattern)):
         print(path.relative_to(work))
 PY
@@ -154,7 +151,7 @@ PY
 
 The successful paired case is under `test_real_installed_producer_*/` and the
 Parse case under `test_parse_installed_workers_t*/`. Their `analysis/` directories
-contain config, PEP and live FASTQ links. Alongside the paired output are producer
+contain config, TSV and live FASTQ links. Alongside the paired output are producer
 and configmaker transcripts. Parse has separate `script/` and `module/` outputs
 with byte-identical manifests and FASTQs; its stdout/stderr are checked by the
 test rather than retained as separate transcript files. The producer provenance
@@ -178,20 +175,20 @@ clean-wheel and unpacked-sdist environments. Existing CI runs `check all`; no
 additional CI job or dependency is required. The fixture ships in sdist, not the
 runtime wheel; wheel checks use a separate test bundle.
 
-Later profiles should be added by need: lanes/chunks; repeated runs and
-`--keep-batch`; multiple projects; SE; nested single-cell and index reads; source
-directory layouts. Producer API tests already cover FASTQ file symlinks and
+The shared synthetic case in `tests/format_one.py` covers two runs, repeated lanes,
+partial checksums, index reads, both grouping modes, multiple projects and SE.
+Producer API tests already cover FASTQ file symlinks and
 malformed/reordered pairs. The separate Parse profile covers its declared
 biological/well relationships, not every Parse kit. This ordinary paired fixture
 alone does not prove Parse support, real subsampling, scientific correctness or
 deployed compatibility.
 
 Historical `.tests/configmaker/` inputs exercise older initialization paths,
-principally single-end and `--skip-peppy`; their filenames or successful CLI exit
-do not establish valid paired contents or normal PEP path resolution. They are
+principally single-end examples. Their filenames or successful CLI exit
+do not establish valid paired contents or read-set path resolution. They are
 Git-only inputs, excluded from source archives. The sdist's synthetic SE substitute
 preserves specific legacy assertions, while the independently generated paired
-fixture and supported producer checks provide the current content/PEP evidence.
+fixture and supported producer checks provide the current content/TSV evidence.
 Do not publish historical metadata as new examples or regenerate expected output
 through the implementation being tested. See [distribution boundaries](development.md#distribution-boundary-and-source-testing).
 
@@ -200,7 +197,7 @@ Optional real-workflow comparison starts with immutable gcf-workflows revision
 and use its actual kit configuration; the synthetic kit is not a production kit.
 Record the selected real kit, effective libprep hash and all intentional fixture
 adaptations. Compare later candidates using that same fixture/environment and an
-explicit candidate SHA, inspecting config, PEP paths, DAG inputs and relevant
+explicit candidate SHA, inspecting config, read paths, DAG inputs and relevant
 outputs before deliberately updating the reference. Scientific/container and BFQ
 server integration remain separate manual facility checks with isolated outputs
 and email protection; none is implied by successful CLI initialization.
@@ -246,7 +243,7 @@ unsupported; explicit `--samples` takes precedence. The selected project must us
 known flat R1/R2 FASTQ names without nested directories, lanes, chunks or index
 reads. Extra unselected flat pairs are permitted. Preserve flat names with
 `--no-fastq-rename`; historical renaming is refused because it can disagree with
-normal PEP paths. No naming guess or multi-file merge is performed.
+read-set paths. No naming guess or multi-file merge is performed.
 
 Local libprep bytes are loaded using the shared `LibprepConfig` selector and
 paired geometry from `Stats/Stats.json`. This **deliberately replaces** historical
@@ -329,14 +326,14 @@ python3.11 scripts/dev.py check all
 The producer has no external executable dependencies. Setup needs only the pinned
 Python baseline; the historical #63 seqkit/gzip acquisition and offline-guard
 exceptions have been removed. `check producer` runs installed real generation,
-normal configmaker/PEP consumption, subprocess failure cases and concurrent
+normal configmaker consumption, subprocess failure cases and concurrent
 invocations on wholly synthetic input. API tests add corruption, unchanged-source,
 symlink, destination-alias, input-change, injected-write and publication races.
 The six former #63 expected failures are replaced by passing regression coverage.
 Wheel and unpacked-sdist checks exercise the same implementation offline.
 
-The normal PEP test uses the committed initialization-only workflow stub, checks
-exact sample IDs/counts/checksums and resolves PEP-derived links to generated
+The read-set test uses the committed initialization-only workflow stub, checks
+exact sample IDs/counts/checksums and resolves read-set links to generated
 files. No scientific workflow, container, facility data or email is exercised.
 The additive Parse cell-selection profile is documented below;
 full lane/chunk/index/automatic-selection profiles remain unsupported. A small
@@ -454,7 +451,7 @@ private; do not attach them to public issues, PRs or test fixtures.
 
 `check producer` now exercises installed script and module generation with two
 workers, exact all-record retention, both primer aliases, backgrounds, source
-preservation, failure cleanup and normal configmaker/PEP path resolution. Fast
+preservation, failure cleanup and normal configmaker path resolution. Fast
 checks cover schema/profile errors, missing/blank wells, cancellation polling,
 full-stream corruption, minimum counts and source changes. All sequences and
 metadata in these tests are invented; the workflow configuration is an

@@ -20,7 +20,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 DEV = ROOT.parent / (ROOT.name + "-local")
 BASELINE = ROOT / "requirements-dev.txt"
-PACKAGES = ("configmaker", "descriptors", "peppy_support", "testdata")
+PACKAGES = ("configmaker", "descriptors", "testdata")
 CLI = tuple(sorted(p.name for p in (ROOT / "tests").glob("test_*_cli.py")))
 FAST = tuple(sorted(p.name for p in (ROOT / "tests").glob("test_*.py") if p.name not in CLI))
 
@@ -197,7 +197,7 @@ def load_setup():
 def tests(python, env, work, root, profile):
     selection = FAST if profile == "fast" else CLI if profile == "cli" else FAST + CLI
     if profile == "example":
-        selection = ("test_paired_cli.py::test_paired_example_installed_cli_default_pep",)
+        selection = ("test_paired_cli.py::test_paired_example_installed_cli_format_one",)
     elif profile == "producer":
         selection = ("test_producer_cli.py", "test_parse_cells_cli.py")
     run([python, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp", work / "pytest-tmp",
@@ -296,7 +296,7 @@ def check(args):
     env = environment(work, python)
     report = {"source": identity(ROOT), "setup": state, "profile": args.profile,
               "python": sys.version, "platform": platform.platform(), "result": "failed",
-              "fixtures": ["synthetic paired/default-PEP",
+              "fixtures": ["synthetic paired/format 1",
                            "historical Git inputs" if (ROOT / ".tests").exists() else "synthetic sdist SE substitute"]}
     write_json(work / "identity.json", report)
     started = time.monotonic()
