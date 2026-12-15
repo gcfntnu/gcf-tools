@@ -90,9 +90,15 @@ instead of mutating an unrecorded global dictionary.
 `descriptors.organisms.resolve_organism()` exposes status, canonical value,
 candidates, suggestions and inventory SHA-256. Explicit mixed keys return status
 `mixed`, their canonical analysis key and a `components` tuple; the compatibility
-matcher returns that complete key. `inventory_identity()` returns
-schema/version/hash/provenance, also recorded in new config as
-`organism_inventory`. Python callers may explicitly `load_inventory(local_path)`
+matcher returns that complete key.
+
+For example, a project specifying `Mouse` gets `organism: mus_musculus`.
+Configmaker keeps the lookup table and its curation history in the package.
+It omits `organism_inventory` from both preview and generated YAML so that
+unrelated species never appear there through the lookup process. Use
+`--verbose` during initialization to see the inventory version and SHA-256.
+`inventory_identity()` returns the schema, version, hash and provenance.
+Python callers may explicitly `load_inventory(local_path)`
 and pass that object as `inventory=` to the resolver; its returned hash identifies
 those exact bytes. Configmaker uses only the packaged artifact. There is no
 environment-driven or remote/latest override, and no new Python support-floor

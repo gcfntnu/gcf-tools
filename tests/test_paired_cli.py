@@ -205,6 +205,8 @@ def test_config_preview_matches_real_project_initialization(example):
     assert actual["project_notes"] == notes
     assert before["samples"] == {sid: {} for sid in actual["samples"]}
     assert "project_format" not in before and "fastq_dir" not in before
+    assert "organism_inventory" not in before
+    assert "organism_inventory" not in actual
     assert fixture["annotations"] == read_samples(work / "samples.tsv")
 
 

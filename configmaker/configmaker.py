@@ -394,7 +394,6 @@ def create_default_config(merged_samples, opts, args, fastq_dir=None, descriptor
     if args.libkit is not None:
         config["libprepkit"] = args.libkit
 
-    config["organism_inventory"] = inventory_identity()
     config["samplesheet_options"] = copy.deepcopy(opts)
     validation = getattr(args, "_validation", None)
     if validation is not None:

@@ -168,9 +168,11 @@ branch. Use the default `config.yaml` name for the generated Snakefile. A differ
   numbers use a decimal point without display padding, and dates and times use ISO format.
   Excel display masks cannot restore zeros lost in numeric cells.
 - `config.yaml` declares integer `project_format: 1`. Quote numeric-looking keys.
-  Project settings, geometry, organism inventory, kit diagnostics and inferred descriptors
+  Project settings, geometry, kit diagnostics and inferred descriptors
   remain in YAML. Only descriptor inference uses converted copies of the joined values.
   The global organism is resolved independently of the literal sample annotations.
+  The [organism lookup table](organisms.md) and its source history stay in gcf-tools.
+  Both the preview and the generated project omit `organism_inventory`.
   For Parse, the TSV keys identify pools and `wells` holds biological IDs and assignments.
 - `Snakefile` loads the config and includes the selected workflow. The summary and
   log beside the YAML describe actual discovery. Links under `data/raw/fastq`

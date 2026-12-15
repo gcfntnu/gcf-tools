@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 import pytest
 import yaml
 from configmaker.project_format import read_samples
+from descriptors.organisms import inventory_identity
 
 from test_paired_cli import FIXTURE, PROJECT, RUN, SAMPLES, contents
 
@@ -46,7 +47,22 @@ def test_effective_global_value_normalizes_without_cache(tmp_path,sheet,cli,expe
     assert result.returncode==0,result.stdout+result.stderr
     config=yaml.safe_load((work/'config.yaml').read_text())
     assert config.get('organism')==expected
+    assert 'organism_inventory' not in config
     assert contents(source)==before
+
+
+def test_mouse_project_keeps_inventory_provenance_out_of_yaml(tmp_path):
+    source, work = prepare(tmp_path, 'Mouse')
+    result = invoke(source, work, '--verbose')
+    assert result.returncode == 0, result.stdout + result.stderr
+    project = (work / 'config.yaml').read_text(encoding='utf-8')
+    assert yaml.safe_load(project)['organism'] == 'mus_musculus'
+    assert 'additional_species_sources' not in project
+    assert 'rangifer' not in project.casefold()
+    inventory = inventory_identity()
+    assert inventory['sha256'] not in project
+    assert inventory['sha256'] in result.stderr
+    assert inventory['inventory_version'] in result.stderr
 
 
 @pytest.mark.parametrize('value',['Homo sapens','unlisted synthetic taxon','reference','Human__Homo sapens','Human__reference'])
