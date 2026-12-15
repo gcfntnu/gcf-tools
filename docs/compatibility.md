@@ -42,10 +42,9 @@ Source: `configmaker/configmaker.py:parse_args`, `check_input`, `main`.
 | `--title` | Unset; defaults to analysis IDs joined with `, ` (always text) |
 | `--summary` | String `NA` |
 | `--skip-create-fastq-dir` | False; if true skips link creation and omits `fastq_dir` from the default config |
-| `--skip-peppy` | False; if true omits PEP export. Does not currently create a runnable alternative launcher; see defects |
 | `--keep-batch` | False; otherwise samples gain `_<Flowcell_ID>` and separate per-batch metadata/projects |
 | `--verbose` | False; enables debug console logging |
-| `--test` | False; fabricates discovery records without FASTQs. Still needs metadata/geometry/kit inputs and can create outputs/clone workflows; not a general safe dry run |
+| `--test` | False; writes a non-runnable metadata test without discovery records. Still needs metadata/geometry/kit inputs and can create outputs/clone workflows; not a general safe dry run |
 | `--expected-validation-version` | Unset; exact installed validator version check before input/output work |
 
 Error messages mention obsolete `--samplesheet`/`--submission-form` spellings in
@@ -121,9 +120,8 @@ imports, historical option types or existing metadata acceptance.
   keyword carries this selection without mutating SampleSheet custom options.
   Parse selected only by CLI now also emits validated `wells`. See the
   [ASCII/override contract](input-validation.md#ascii-diagnostics-and-kit-overrides).
-- `Sample_ID`, `Project_ID` and `Src_Project_ID` bypass descriptor string
-  sanitization during configmaker merge. SampleSheet projects replace submission
-  projects in generated samples. Other metadata still goes through descriptors.
+- The SampleSheet controls source project membership. Submitted annotations
+  stay literal after joins, exclusions and precedence rules.
 - Geometry comes from `Stats/Stats.json` in every selected run. Within
   `ReadInfosForLanes[*].ReadInfos`, `IsIndexedRead` must be a boolean and non-index
   `NumCycles` values must be one or two positive integers, consistent across lanes
@@ -144,7 +142,7 @@ imports, historical option types or existing metadata acceptance.
 
 ## Discovery and filesystem conventions
 
-Under each selected `<run>/<project>`, `match_fastq` accepts these current forms
+Under each selected `<run>/<project>`, `discover_read_sets` accepts these current forms
 for exact sample ID `S` (substitute `R2` or `I1` for `R1`):
 
 | Form | Example pattern |
@@ -154,93 +152,65 @@ for exact sample ID `S` (substitute `R2` or `I1` for `R1`):
 | Flat sample/lane files | `S_S<number>_L<3 digits>_R1_001.fastq.gz` |
 | Per-sample directory | `S/S*_R1_001.fastq.gz` (existing prefix glob inside the exact directory) |
 
-R1/R2/I1 matches are sorted independently; no content or mate/lane consistency
-validation occurs. Discovery acceptance is broader than reliable PEP derivation.
-The most straightforward tested default-PEP shape is renamed flat files.
-Flowcell ID is the final underscore-delimited run-name component. Ordinary
-multi-flowcell samples merge file lists; `--keep-batch` appends that ID to sample
-identity and retains `Src_Sample_ID` in real batch discovery.
+## Project format 1
 
-| Artifact | Placement and current representation |
-| --- | --- |
-| FASTQ links | `cwd/data/raw/fastq/<run>/<project>/...`; relative source layout retained, targets are source FASTQs. Existing FASTQ root is recursively replaced by default |
-| YAML | `--output` or `cwd/config.yaml`; parent must already exist |
-| `Snakefile` | Always cwd; references literal `config.yaml`, `pep/pep_config.yaml`, selected workflow include |
-| Workflow tree | `cwd/src/gcf-workflows`; absent tree causes an unpinned Git clone. Tests must pre-stage it; API `add_workflow(src_dir=...)` is separate from CLI options |
-| PEP | `cwd/pep/pep_config.yaml`, `sample_table.csv`, optionally `subsample_table.csv`; skipped only by `--skip-peppy` |
-| Discovery summaries | `configmaker.analysis-summary.json` and `.configmaker.log` beside output YAML; schema/content authority is [input-validation.md](input-validation.md#standalone-configmaker) |
-| Optional input checksums | `<run>/md5sum_<project>_fastq.txt`; whitespace-separated checksum/filename records, associated by run/project/source path (unique basenames remain available to direct helper callers) |
+Run in a dedicated working directory. Stage the intended workflow revision under
+`src/gcf-workflows` first. Without it standalone initialization clones the default
+branch. Use the default `config.yaml` name for the generated Snakefile. A different
+`--output` changes the YAML and summary location only.
 
-Run from a dedicated project cwd and normally retain the default output filename.
-An absolute `--output` path does not relocate the other artifacts. Configmaker
-does not calculate or verify input checksums: it copies supplied values into
-generated metadata. If no checksum manifests exist, it warns and omits values.
-A read attribute receives checksums only when its complete ordered list is
-available. Repeated filenames across runs/projects do not share checksum lookup.
+- `samples.tsv` is UTF-8, tab delimited, with double-quoted fields and doubled embedded
+  quotes. The first column is the unique, nonblank text key `Sample_ID`. The other
+  columns follow numeric descriptor placement and then source order. Workbook exclusions,
+  inner joins, lab precedence and later-form overrides apply before output. Empty and
+  missing cells become empty fields. Non-ID `NA` counts as missing. The original text
+  survives, including zeros, punctuation, tabs and quotes. Typed booleans use lowercase,
+  numbers use a decimal point without display padding, and dates and times use ISO format.
+  Excel display masks cannot restore zeros lost in numeric cells.
+- `config.yaml` declares integer `project_format: 1`. Quote numeric-looking keys.
+  Project settings, geometry, kit diagnostics and inferred descriptors
+  remain in YAML. Only descriptor inference uses converted copies of the joined values.
+  The global organism is resolved independently of the literal sample annotations.
+  The [organism lookup table](organisms.md) and its source history stay in gcf-tools.
+  Both the preview and the generated project omit `organism_inventory`.
+  For Parse, the TSV keys identify pools and `wells` holds biological IDs and assignments.
+- `Snakefile` loads the config and includes the selected workflow. The summary and
+  log beside the YAML describe actual discovery. Links under `data/raw/fastq`
+  preserve the original run, project, directory and filenames.
 
-## Generated values, normalization and PEP
+```yaml
+project_format: 1
+project_id: [Analysis]
+src_project_id: [Source]
+read_geometry: [75, 150]
+fastq_dir: data/raw/fastq
+samples:
+  "001":
+    read_sets:
+      - run: Run_A
+        flowcell_id: A
+        project_id: Source
+        lane: L001
+        reads:
+          R1: {path: Run_A/Source/001_S1_L001_R1_001.fastq.gz}
+          R2: {path: Run_A/Source/001_S1_L001_R2_001.fastq.gz}
+```
 
-Source: `create_default_config`, `merge_samples_with_submission_form`,
-`descriptors/descriptors.py`, `peppy_support/peppy_utils.py`. The YAML has no
-independently versioned complete schema; consumers and explicit fixture values
-must be reviewed together.
+Each read set binds mates and optional I1 by source directory, filename stem and chunk.
+Runs and selected projects retain input order, with sorted contributions within each source.
+Unknown or combined lanes have no lane field. Each file can carry its own `md5`
+from the source manifest. Configmaker does not calculate or verify content hashes.
+A named analysis uses `--new-project-id` while each contribution keeps its source project.
+By default the same sample across two flowcells has a single row. With `--keep-batch`,
+`sample1_A` and `sample1_B` each retain `Src_Sample_ID=sample1`. All lanes from A stay
+together. Statistical batch annotations are independent of this grouping.
 
-| Value | Current type/meaning to preserve or explicitly review |
-| --- | --- |
-| `project_id` | Always distinct strings in a list, preserving first-occurrence source order; `--new-project-id` emits a singleton analysis-ID list and distinct source IDs in `src_project_id` |
-| `samples` | Mapping keyed by exact analysis sample ID; per-sample scalar values are stringified, iterable non-string values become lists of strings |
-| `R1`, `R2`, optional `I1` | Per-sample comma-separated relative-path strings; empty mates may be empty strings. Workflow consumers split these strings |
-| `Project_ID`, `Flowcell_Name`, `Flowcell_ID` | Per-sample strings, comma-separated for merged contributions; repetition can follow R1 file count |
-| `R1_md5sum`, `R2_md5sum`, `I1_md5sum` | Optional comma-separated checksum strings, preserving corresponding file ordering |
-| `read_geometry` | List of one/two integer lengths |
-| `multiple_flowcells` | Boolean inferred from merged Flowcell_ID strings; forced false with `--keep-batch` |
-| `quant.batch` | Normally `{method: skip}`; batch mode uses `{name: Flowcell_ID}` |
-| `filter.subsample_fastq` | String `skip`, float fraction, or integer count; other nested kit defaults remain present |
-| `libprep_selection` | Diagnostics: source/hash/kit/entry/geometry/workflow, as defined in the libprep guide |
-| `organism` | Canonical global species key from the shared offline resolver; ambiguous/unresolved nonmissing values fail before initialization. Missing and per-sample mixed-species roles are preserved |
-| Missing metadata | Stringification can emit strings such as `<NA>` or `nan`, not necessarily YAML null; descriptor category handling may use empty strings |
-| `descriptors` | Metadata for emitted columns; explicit descriptor keys override defaults, with inferred subtype/range/category information added |
-
-Default descriptors load from packaged YAML. Header bracket values are strings
-until interpreted; defaults include typed numbers/booleans. Do not replace those
-representations indiscriminately. Numeric descriptor inference accepts decimal
-commas, downcasts integers, converts ranges to means and strips limit/unit text
-in its best-effort path; unsuccessful numerical conversions may become missing
-values. Ordinary string conversion strips outer whitespace/punctuation and
-transliterates Norwegian letters. `no_conversion` still strips whitespace, but
-configmaker's protected identity columns bypass it altogether. Nucleotide
-descriptors uppercase values; categorical inference can affect reference levels.
-These potentially lossy conversions require dedicated decisions before changes.
-
-Organism resolution uses a fixed packaged JSON inventory and exact canonical/
-curated aliases. Fuzzy hits are suggestions only. Unknown/ambiguous descriptive
-annotations retain their original text with contextual diagnostics. Project
-values fail before output mutation if unresolved/ambiguous; SampleSheet `N/A`
-retains the validator's missing/absent-key route, and explicit CLI `N/A` emits
-`N/A`. Mixed sample metadata never sets the global organism. The uniform
-resolved/missing column's existing global override remains; unresolved text is
-not overwritten. New config/PEP `organism_inventory` identifies schema, version,
-SHA-256 and provenance. See [organisms.md](organisms.md) for aliases/strains,
-public API return behavior, missing values, explicit maintenance, packaging and
-offline provisioning. The reference/control-term matcher is unchanged.
-Explicit mixed reference keys (`Human__Mouse` → `homo_sapiens__mus_musculus`)
-resolve every member, preserve order/strains, and reject incomplete or ambiguous
-membership. Mixed sample annotations never collapse into a single global species.
-The established non-species project label `metagenome` is preserved only with a
-locally supplied libprep snapshot selecting the metagenome workflow; it does not
-resolve to a species or select a classifier database.
-
-PEP output declares `pep_version: 2.0.0` and uses CSV column `sample_name`.
-Read attributes use `R1`/`R2`/`I1` derivation tokens. Private CSV columns
-`_R1_source`, `_R2_source` and `_I1_source` carry the actual discovered relative
-paths used by `sample_modifiers.derive.sources`. They are excluded from Peppy's
-public sample table, keeping reports/sample-table consumers unchanged. This
-preserves source directories and filenames when analysis IDs or batch sample
-names differ. Multiple input files cause a subsample table with `subsample_name`;
-varying source/analysis project and run fields move there. Read order and available
-checksums remain paired in those rows. Experiment/library fields and descriptors
-are copied to PEP YAML. This describes newly generated
-PEPs; retained analyses are not rewritten.
+Use `configmaker.project_format.read_project(config, path)` for shared validation.
+Standalone data can omit unknown origins. BFQ requires all three source fields.
+The read-only `preview_project_config` API returns planned keys with empty mappings in
+its YAML and literal rows under `annotations` in the result. Only actual discovery
+supplies the runnable marker, read sets, links and checksums. Regenerate older projects
+from curated inputs with matching tools and workflows. Historical archives remain records.
 
 ## Deliberate input tightening (#71)
 
@@ -260,13 +230,9 @@ lanes and batch behavior remain unchanged. Report/API schema stays at version 1.
 - No discovered FASTQs fails before initialization. Partial discovery succeeds
   for available samples with missing IDs reported; planned metadata counts are
   not observed FASTQ counts. CLI success does not validate FASTQ structure.
-- After metadata/discovery, links are rebuilt **before** checksum, geometry, kit
-  and later output work completes. A libprep assertion fails before Snakefile
-  generation but may already have replaced links. Some later Python errors are
-  uncaught and may produce tracebacks rather than controlled exit 2.
-- Snakefile/config/PEP/summary writes are sequential and non-atomic. Existing
-  files may be overwritten and an old optional PEP file can remain when a new
-  run no longer emits it. Do not use an occupied project directory for tests.
+- Geometry and read-set validation precede link creation. Kit assertions and
+  output writes can still fail after the link root has been replaced.
+- The writes are sequential. Avoid an occupied working directory.
 
 Failures and overwrite behavior are observable compatibility concerns. The early
 validation protections are intentional; incomplete rollback and inconsistent
@@ -280,8 +246,8 @@ rejects populated biological-only fields before any Parse config/output work,
 including lab cells and values otherwise hidden by merges. It also retains the
 five historically dropped library metadata columns for Parse only. Header
 mapping, descriptor conversion, exact IDs, customer/lab precedence, FASTQ grouping,
-PEP identities and the `samples`/`wells` sections retain their established meaning.
-No TSV materialization or workflow processing is implemented in tools.
+TSV identities and the `samples`/`wells` sections retain their established meaning.
+The workflow writes separate biological and library tables.
 
 ## Independent project pairs (#91)
 
@@ -321,9 +287,8 @@ pair's OverrideCycles/RunInfo where available. Without an explicit/derived
 override, the historical Stats authority remains. `--expected-read-geometry`
 asserts the selected effective layout.
 
-Config/PEP now retain `samplesheet_options`, `metadata_inputs` file/hash identities and libprep selection
-diagnostics; an effective-layout override also retains `run_read_geometry` in
-PEP. Analysis summaries add selected project IDs, both layouts, metadata input
+Config files now retain `samplesheet_options`, `metadata_inputs` file/hash identities and libprep selection
+diagnostics; an effective-layout override also retains `run_read_geometry`. Analysis summaries add selected project IDs, both layouts, metadata input
 identities and libprep selection. FASTQ discovery order, source-relative paths,
 sample IDs and checksum associations remain unchanged. These additive fields do
 not rewrite retained analyses or validate scientific outputs.

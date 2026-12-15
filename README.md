@@ -8,6 +8,10 @@ BFQ also imports the shared metadata validator and library-preparation selector,
 then runs configmaker to initialize analyses. gcf-tools does not demultiplex or
 execute the scientific workflows itself.
 
+New analyses use [project format 1](docs/compatibility.md#project-format-1).
+Stage the matching workflow checkout at `src/gcf-workflows` before initialization.
+Use a fresh working directory when regenerating from existing FASTQs.
+
 ## Start here
 
 | Need | Authoritative guide |

@@ -1,5 +1,4 @@
 """Installed real producer, independent record oracle and normal PEP consumer."""
-import csv
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +8,7 @@ import sys
 
 import pytest
 import yaml
+from configmaker.project_format import read_samples
 
 from producer_fixture import PROJECT, RUN, contents, modern_source, records, write_records
 
@@ -19,7 +19,7 @@ def command(source, config, output, *extra):
             "--libprep-config", str(config), "--project-id", PROJECT, "--no-fastq-rename", *extra]
 
 
-def test_real_installed_producer_and_normal_pep(tmp_path):
+def test_real_installed_producer_and_format_one(tmp_path):
     source, config = modern_source(tmp_path / "source with spaces")
     before = contents(source)
     output = tmp_path / RUN
@@ -36,9 +36,7 @@ def test_real_installed_producer_and_normal_pep(tmp_path):
     (tmp_path / "configmaker-transcript.txt").write_text(result.stdout + result.stderr)
     assert result.returncode == 0, result.stdout + result.stderr
     generated = yaml.safe_load((work / "config.yaml").read_text())
-    pep = yaml.safe_load((work / "pep/pep_config.yaml").read_text())
-    with (work / "pep/sample_table.csv").open() as handle:
-        rows = {row["sample_name"]: row for row in csv.DictReader(handle)}
+    rows = read_samples(work / "samples.tsv")
     assert set(generated["samples"]) == set(rows) == {"001", "CTRL"}
     assert generated["read_geometry"] == [75, 150]
     assert generated["libprep_selection"]["entry"] == "Synthetic PE"
@@ -49,8 +47,8 @@ def test_real_installed_producer_and_normal_pep(tmp_path):
         for mate in (1, 2):
             key = f"R{mate}"
             relative = f"{RUN}/{PROJECT}/{sample}_{key}.fastq.gz"
-            assert generated["samples"][sample][key] == relative
-            assert pep["sample_modifiers"]["derive"]["sources"][rows[sample][key]].format(**rows[sample]) == relative
+            read = generated["samples"][sample]["read_sets"][0]["reads"][key]
+            assert read["path"] == relative
             link = work / generated["fastq_dir"] / relative
             produced = output / PROJECT / f"{sample}_{key}.fastq.gz"
             assert link.resolve() == produced
@@ -62,7 +60,7 @@ def test_real_installed_producer_and_normal_pep(tmp_path):
             assert positions == sorted(set(positions))
             ids.append([record[0].rsplit("/", 1)[0] for record in observed])
             digest = hashlib.md5(produced.read_bytes()).hexdigest()
-            assert rows[sample][key + "_md5sum"] == generated["samples"][sample][key + "_md5sum"] == digest
+            assert read["md5"] == digest
         assert ids[0] == ids[1]
     summary = json.loads((work / "configmaker.analysis-summary.json").read_text())
     assert summary["sample_count"] == summary["planned_sample_count"] == 2

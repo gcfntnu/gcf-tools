@@ -39,7 +39,7 @@ lanes when their index assignments are distinct and their project and metadata,
 including per-row read/settings fields, agree. Exact duplicate assignments,
 conflicting metadata/projects and indexed/unindexed overlaps still fail. One
 expanded library requires one submission row and contributes one logical sample
-in summaries, configuration and PEP. `validate_inputs` remains metadata validation;
+in summaries, configuration and TSV. `validate_inputs` remains metadata validation;
 conversion-specific sequence/cycle/collision validation belongs to
 `validate_project_pairs` and the normalizer, rather than requiring every historical
 metadata-only caller to translate its symbolic indexes.

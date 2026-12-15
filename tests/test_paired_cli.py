@@ -1,4 +1,4 @@
-"""Installed default-PEP contract, with an independent paired-record oracle."""
+"""Installed format 1 contract, with an independent paired-record oracle."""
 import csv
 import gzip
 import hashlib
@@ -11,6 +11,7 @@ import sys
 
 import pytest
 import yaml
+from configmaker.project_format import read_samples
 from openpyxl import load_workbook
 
 FIXTURE = Path(__file__).parent / "fixtures/paired"
@@ -18,9 +19,9 @@ RUN = "990101_SYNTHETIC_0001_ASYNTHETIC"
 PROJECT = "GCF-2099-001"
 SAMPLES = ("001", "001A", "CTRL")
 EXPECTED = {
-    "001": {"External_ID": "007", "Sample_Group": "control", "Concentration": "11.0"},
-    "001A": {"External_ID": "008", "Sample_Group": "treated", "Concentration": "22.0"},
-    "CTRL": {"External_ID": "009", "Sample_Group": "control", "Concentration": "33.0"},
+    "001": {"External_ID": "007", "Sample_Group": "control", "Concentration": "11"},
+    "001A": {"External_ID": "008", "Sample_Group": "treated", "Concentration": "22"},
+    "CTRL": {"External_ID": "009", "Sample_Group": "control", "Concentration": "33"},
 }
 
 
@@ -110,44 +111,33 @@ def assert_outputs(source, work, samples=SAMPLES, submission_form="Sample-Submis
     assert selection["workflow"] == "rnaseq"
     assert selection["read_geometry"] == [75, 150]
     assert set(config["samples"]) == set(samples)
-    pep = yaml.safe_load((work / "pep/pep_config.yaml").read_text())
-    assert pep["pep_version"] == "2.0.0"
-    assert pep["project_id"] == [PROJECT]
-    assert pep["read_geometry"] == [75, 150]
-    assert pep["workflow"] == "rnaseq"
-    assert pep["sample_table"] == "sample_table.csv"
-    assert "subsample_table" not in pep
-    assert not (work / "pep/subsample_table.csv").exists()
-    with (work / "pep/sample_table.csv").open() as handle:
-        rows = {row["sample_name"]: row for row in csv.DictReader(handle)}
-    assert set(rows) == set(samples)
+    assert type(config["project_format"]) is int and config["project_format"] == 1
+    with (work / "samples.tsv").open(encoding="utf-8", newline="") as handle:
+        rows = {row["Sample_ID"]: row for row in csv.DictReader(handle, delimiter="\t")}
+    assert list(rows) == list(config["samples"]) == list(samples)
     for sample in samples:
-        entry, row = config["samples"][sample], rows[sample]
-        assert entry["Sample_ID"] == sample
-        assert entry["Project_ID"] == row["Project_ID"] == PROJECT
-        assert entry["Flowcell_Name"] == row["Flowcell_Name"] == RUN
-        assert entry["Flowcell_ID"] == row["Flowcell_ID"] == "ASYNTHETIC"
+        row = rows[sample]
+        entry, = config["samples"][sample]["read_sets"]
+        assert entry["project_id"] == PROJECT
+        assert entry["run"] == RUN and entry["flowcell_id"] == "ASYNTHETIC"
+        assert "lane" not in entry
         for key, value in EXPECTED[sample].items():
-            assert entry[key] == row[key] == value
-            assert type(entry[key]) is str
+            assert row[key] == value
         for mate in (1, 2):
             key = f"R{mate}"
             relative = f"{RUN}/{PROJECT}/{sample}_{key}.fastq.gz"
-            assert entry[key] == relative
-            assert row[key] in pep["sample_modifiers"]["derive"]["sources"]
-            # Evaluate the published PEP source template independently of exporter.
-            assert pep["sample_modifiers"]["derive"]["sources"][row[key]].format(**row) == relative
+            assert entry["reads"][key]["path"] == relative
             link = work / config["fastq_dir"] / relative
             original = source / relative
             assert link.is_symlink() and link.is_file()
             assert link.resolve() == original.resolve()
             digest = hashlib.md5(original.read_bytes()).hexdigest()
-            assert entry[key + "_md5sum"] == row[key + "_md5sum"] == digest
-        assert_pairs(work / config["fastq_dir"] / entry["R1"],
-                     work / config["fastq_dir"] / entry["R2"], sample)
+            assert entry["reads"][key]["md5"] == digest
+        assert_pairs(work / config["fastq_dir"] / entry["reads"]["R1"]["path"],
+                     work / config["fastq_dir"] / entry["reads"]["R2"]["path"], sample)
     assert len(list((work / "data/raw/fastq").rglob("*.fastq.gz"))) == len(samples) * 2
     snakefile = (work / "Snakefile").read_text()
-    for expected in ('config.yaml', 'pep/pep_config.yaml', 'src/gcf-workflows/rnaseq/rnaseq.smk'):
+    for expected in ('config.yaml', 'src/gcf-workflows/rnaseq/rnaseq.smk'):
         assert expected in snakefile
     assert (work / "src/gcf-workflows/rnaseq/rnaseq.smk").is_file()
     summary = json.loads((work / "configmaker.analysis-summary.json").read_text())
@@ -173,7 +163,7 @@ def assert_outputs(source, work, samples=SAMPLES, submission_form="Sample-Submis
     assert f"FASTQ discovery: {len(samples)} of 3 planned" in (work / ".configmaker.log").read_text()
 
 
-def test_paired_example_installed_cli_default_pep(example):
+def test_paired_example_installed_cli_format_one(example):
     source, work = example
     assert_inputs(source)
     before = contents(source)
@@ -213,8 +203,11 @@ def test_config_preview_matches_real_project_initialization(example):
     assert actual["quant"]["method"] == "custom" and "batch" in actual["quant"]
     assert actual["future"] == {"values": [1, True, "007", "a,b"]}
     assert actual["project_notes"] == notes
-    for sid, sample in before["samples"].items():
-        assert sample.items() <= actual["samples"][sid].items()
+    assert before["samples"] == {sid: {} for sid in actual["samples"]}
+    assert "project_format" not in before and "fastq_dir" not in before
+    assert "organism_inventory" not in before
+    assert "organism_inventory" not in actual
+    assert fixture["annotations"] == read_samples(work / "samples.tsv")
 
 
 @pytest.mark.parametrize("qualified", [False, True])
@@ -292,7 +285,7 @@ def test_pair_oracle_rejects_corruption(example, damage):
         assert_pairs(first, second, "001")
 
 
-def test_expanded_bcl_convert_files_remain_one_logical_sample_in_config_and_pep(example):
+def test_expanded_bcl_convert_files_remain_one_logical_sample_in_config_and_table(example):
     """Four converter oligos do not require four workbook rows or analyses."""
     from configmaker.indexes import normalize_indexes
 
@@ -317,15 +310,12 @@ def test_expanded_bcl_convert_files_remain_one_logical_sample_in_config_and_pep(
     assert result.returncode == 0, result.stderr
     config = yaml.safe_load((work / 'config.yaml').read_text())
     assert set(config['samples']) == set(SAMPLES)
-    assert len(config['samples']['001']['R1'].split(',')) == 4
-    assert len(config['samples']['001']['R2'].split(',')) == 4
-    with (work / 'pep/sample_table.csv').open() as handle:
-        rows = list(csv.DictReader(handle))
-    assert len(rows) == 3
-    assert sum(row['sample_name'] == '001' for row in rows) == 1
-    with (work / 'pep/subsample_table.csv').open() as handle:
-        rows = list(csv.DictReader(handle))
-    assert sum(row['sample_name'] == '001' for row in rows) == 4
+    sets = config["samples"]["001"]["read_sets"]
+    assert len(sets) == 4
+    for i, record in enumerate(sets, 1):
+        for role in ("R1", "R2"):
+            assert record["reads"][role]["path"].endswith(f"/001_S{i}_{role}_001.fastq.gz")
+    assert list(read_samples(work / "samples.tsv")) == list(SAMPLES)
 
 
 def test_project_workflow_and_command_line_overrides(example):
@@ -351,7 +341,7 @@ def test_project_workflow_and_command_line_overrides(example):
                  "--config-override", "{new: {b: inline, labels: [last]}}")
     assert result.returncode == 0, result.stderr
     actual = yaml.safe_load((work / "config.yaml").read_text())
-    assert actual["workflow"] == yaml.safe_load((work / "pep/pep_config.yaml").read_text())["workflow"] == "default"
+    assert actual["workflow"] == "default"
     assert "src/gcf-workflows/default/default.smk" in (work / "Snakefile").read_text()
     assert actual["libprep_selection"]["workflow"] == "rnaseq"
     assert actual["new"] == {"a": "file", "b": "inline", "labels": ["last"]}
@@ -395,3 +385,29 @@ def test_shared_sheet_override_reaches_each_generated_project(example):
         for conf in (yaml.safe_load(preview["yaml"]), yaml.safe_load((work / "config.yaml").read_text())):
             assert conf["project_id"] == [project] and set(conf["samples"]) == samples
             assert conf["quant"]["method"] == "shared" and conf["future"] == {"level": 3}
+
+
+def test_literal_workbook_cells_and_descriptor_order(tmp_path):
+    from format_one import make_runs, IDS, VALUES
+
+    run, _ = make_runs(tmp_path, kit="Synthetic")
+    work = tmp_path / "project"
+    shutil.copytree(FIXTURE / "workflow", work / "src/gcf-workflows")
+    result = subprocess.run([sys.executable, "-m", "configmaker.configmaker", str(run), "-p", PROJECT],
+                            cwd=work, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    config = yaml.safe_load((work / "config.yaml").read_text())
+    assert tuple(config["samples"]) == IDS
+    assert config["descriptors"]["Submitted_Dose"]["dtype"] == "numerical"
+    with (work / "samples.tsv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.reader(stream, delimiter="\t"))
+    fields = rows[0]
+    assert fields[0:2] == ["Sample_ID", "Submitted_Dose"]
+    assert "Submitted_Missing" not in fields
+    for i, sid in enumerate(IDS):
+        row = dict(zip(fields, rows[i + 1]))
+        assert row["Sample_ID"] == sid
+        assert row["Submitted_Literal"] == row["Submitted_Dose"] == VALUES[i]
+        assert row["Concentration"] == "20.0" and row["Submitted_Typed"] == "true"
+        assert row["Customer_Comments"] == ('α "quoted"\tfield' if not i else "")
+        assert row["Fragment_SD"] == ("200", "", "20.0", "<5")[i]

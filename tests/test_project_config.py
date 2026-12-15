@@ -13,6 +13,7 @@ from test_validation import customer_row, submission_form
 
 @pytest.mark.parametrize("content,path", [
     ("project_id: bogus", "project_id"), ("workflow: ../other", "workflow"),
+    ("organism_inventory: {version: bogus}", "organism_inventory.version"),
     ("workflow: {nested: value}", "workflow"), ("workflow: false", "workflow"), ("project_notes: bogus", "project_notes"),
     ("quant: []", "quant"), ("quant: {batch: false}", "quant.batch"),
     ("docker: {unknown: image}", "docker.unknown"), ("ext_dir: here", "ext_dir"),

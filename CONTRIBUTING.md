@@ -54,8 +54,8 @@ disconnected setup, explicit overrides, failure identities and sdist testing.
 | Tier | Shared command | Evidence |
 | --- | --- | --- |
 | Fast API | `python3.11 scripts/dev.py check fast` | Validator/libprep/workflow assembly and offline/email guard |
-| Paired example | `python3.11 scripts/dev.py check example` | Installed default-PEP initialization with verified synthetic pairs; [guide](docs/testdata.md) |
-| Producer profiles | `python3.11 scripts/dev.py check producer` | Installed paired and Parse generation, normal PEP consumption, failures and concurrency; [walkthrough](docs/testdata.md#generate-and-verify-the-supported-profiles) |
+| Paired example | `python3.11 scripts/dev.py check example` | Installed format 1 initialization with verified synthetic pairs; [guide](docs/testdata.md) |
+| Producer profiles | `python3.11 scripts/dev.py check producer` | Installed paired and Parse generation, read-set consumption, failures and concurrency; [walkthrough](docs/testdata.md#generate-and-verify-the-supported-profiles) |
 | Real CLI/files | `python3.11 scripts/dev.py check cli` | Existing assertions with installed subprocesses and private file inputs |
 | All source tests | `python3.11 scripts/dev.py check tests` | Fast and CLI tests in the prepared editable environment |
 | Distribution | `python3.11 scripts/dev.py check wheel` or `check sdist` | Fresh non-editable wheel imports/scripts/resources/tests; sdist adds its own setup/tests |
@@ -65,7 +65,7 @@ disconnected setup, explicit overrides, failure identities and sdist testing.
 Both installed help commands and both module forms run outside the checkout in
 each profile. Tests never inject the source tree via PYTHONPATH. Historical
 inputs remain Git-only; the source archive includes a documented synthetic SE
-substitute retaining the existing libprep assertions. The [synthetic paired fixture](docs/testdata.md) covers default PEP and paired
+substitute retaining the existing libprep assertions. The [synthetic paired fixture](docs/testdata.md) covers format 1 and paired
 content in CLI, wheel and sdist checks; new `tests/test_*_cli.py` files are selected
 automatically without CI edits.
 
@@ -84,7 +84,7 @@ representative facility inputs and isolated state/output/scratch roots, with the
 gcf-tools candidate installed in both BFQ's interpreter and the configmaker
 subprocess environment. Record Python/dependencies, source/image identities,
 workflow SHA, effective libprep bytes/hash and any local edits. Check standalone
-and BFQ initialization, generated config/PEP and resolved FASTQ paths, workflow
+and BFQ initialization, generated config and sample table and resolved FASTQ paths, workflow
 selection, and relevant downstream outputs. Real demultiplexing, container/DAG
 execution and scientific verification require the relevant facility gate.
 

@@ -50,7 +50,7 @@ protection inherited by Python subprocesses. Both installed command and module
 help forms are checked from outside the source tree on every invocation.
 
 Follow [the example inspection instructions](testdata.md#run-and-inspect-the-example)
-to inspect generated config, PEP, discovery summary, checksums and live FASTQ links.
+to inspect generated config, TSV, discovery summary, checksums and live FASTQ links.
 Then use [producer inspection](testdata.md#generate-and-verify-the-supported-profiles)
 to find both supported profiles' outputs and provenance. The assertions verify
 records and metadata independently of successful command exit. Use the

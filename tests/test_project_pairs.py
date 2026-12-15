@@ -262,7 +262,8 @@ def test_config_preview_serializes_planned_project_without_fastqs(tmp_path):
     report = preview_project_config(A, sheet, form, libprep_config=cfg, machine="Synthetic")
     assert report["status"] == "generated", report
     config = yaml.safe_load(report["yaml"])
-    assert config["samples"]["SampleA"]["Project_ID"] == A
+    assert config["project_id"] == [A] and config["samples"] == {"SampleA": {}}
+    assert report["annotations"]["SampleA"]["Sample_ID"] == "SampleA"
     assert config["read_geometry"] == [75, 150]
     assert config["workflow"] == "default" and config["machine"] == "Synthetic"
     assert "R1" not in config["samples"]["SampleA"]

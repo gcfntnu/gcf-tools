@@ -13,7 +13,7 @@ def check(mode, source, expected):
     root = Path(source).resolve()
     for name in ["configmaker", "configmaker.configmaker", "configmaker.validation",
                  "configmaker.libprep", "configmaker.samplesheet", "descriptors", "descriptors.fuzzmatch", "descriptors.organisms",
-                 "peppy_support", "testdata.create_testdata"]:
+                 "testdata.create_testdata"]:
         module = importlib.import_module(name)
         location = Path(module.__file__).resolve()
         if mode == "wheel":
@@ -27,7 +27,7 @@ def check(mode, source, expected):
     from configmaker.configmaker import SEQUENCERS, add_workflow, sample_submission_form_parser
     from descriptors.fuzzmatch import ORG_DB
     from descriptors import fuzzmatch_organism
-    from peppy_support import conifg2sampletable, create_peppy
+    from configmaker.project_format import read_project, discover_read_sets
     assert __version__ == VALIDATOR_VERSION == importlib.metadata.version("gcf-tools") == "0.8.0"
     from configmaker.samplesheet import SHEET_API_VERSION, validate_samplesheet_bytes
     result = validate_samplesheet_bytes(b"[Data]\nSample_ID,Sample_Project,index\n001,SyntheticProject,acgtn\n", profile="portable-converter")

@@ -1,5 +1,4 @@
 """Offline installed initialization for global and descriptive organism values."""
-import csv
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,6 +7,8 @@ import sys
 from openpyxl import load_workbook
 import pytest
 import yaml
+from configmaker.project_format import read_samples
+from descriptors.organisms import inventory_identity
 
 from test_paired_cli import FIXTURE, PROJECT, RUN, SAMPLES, contents
 
@@ -44,9 +45,24 @@ def test_effective_global_value_normalizes_without_cache(tmp_path,sheet,cli,expe
     before=contents(source)
     result=invoke(source,work,*(['--organism',cli] if cli is not None else []))
     assert result.returncode==0,result.stdout+result.stderr
-    config=yaml.safe_load((work/'config.yaml').read_text());pep=yaml.safe_load((work/'pep/pep_config.yaml').read_text())
-    assert config.get('organism')==pep.get('organism')==expected
+    config=yaml.safe_load((work/'config.yaml').read_text())
+    assert config.get('organism')==expected
+    assert 'organism_inventory' not in config
     assert contents(source)==before
+
+
+def test_mouse_project_keeps_inventory_provenance_out_of_yaml(tmp_path):
+    source, work = prepare(tmp_path, 'Mouse')
+    result = invoke(source, work, '--verbose')
+    assert result.returncode == 0, result.stdout + result.stderr
+    project = (work / 'config.yaml').read_text(encoding='utf-8')
+    assert yaml.safe_load(project)['organism'] == 'mus_musculus'
+    assert 'additional_species_sources' not in project
+    assert 'rangifer' not in project.casefold()
+    inventory = inventory_identity()
+    assert inventory['sha256'] not in project
+    assert inventory['sha256'] in result.stderr
+    assert inventory['inventory_version'] in result.stderr
 
 
 @pytest.mark.parametrize('value',['Homo sapens','unlisted synthetic taxon','reference','Human__Homo sapens','Human__reference'])
@@ -71,10 +87,9 @@ def test_mixed_species_and_unresolved_annotations_keep_their_roles(tmp_path,glob
     assert result.returncode==0,result.stdout+result.stderr
     config=yaml.safe_load((work/'config.yaml').read_text())
     assert config.get('organism')==({'Homo sapiens':'homo_sapiens','N/A':None}.get(global_value,global_value))
-    assert [config['samples'][sid]['Organism'] for sid in SAMPLES]==['homo_sapiens','mus_musculus',unknown]
-    with (work/'pep/sample_table.csv').open() as handle:rows=list(csv.DictReader(handle))
-    assert [row['sample_name'] for row in rows]==list(SAMPLES)
-    assert [row['Organism'] for row in rows]==['homo_sapiens','mus_musculus',unknown]
+    rows = read_samples(work / "samples.tsv")
+    assert list(rows) == list(SAMPLES)
+    assert [row["Organism"] for row in rows.values()] == ["Human", "Mouse", unknown]
     assert 'CTRL' in result.stderr and 'Organism' in result.stderr and 'unresolved' in result.stderr.lower()
 
 
@@ -85,7 +100,7 @@ def test_uniform_unresolved_annotation_is_not_erased_by_global_setting(tmp_path)
     assert result.returncode==0,result.stdout+result.stderr
     config=yaml.safe_load((work/'config.yaml').read_text())
     assert config['organism']=='homo_sapiens'
-    assert [s['Organism'] for s in config['samples'].values()]==[unknown]*3
+    assert [s['Organism'] for s in read_samples(work / "samples.tsv").values()]==[unknown]*3
 
 
 @pytest.mark.parametrize('global_value',[None,'Human'])
@@ -95,7 +110,7 @@ def test_uniform_mixed_annotation_is_not_collapsed_to_a_global_species(tmp_path,
     assert result.returncode==0,result.stdout+result.stderr
     config=yaml.safe_load((work/'config.yaml').read_text())
     assert config.get('organism')==('homo_sapiens' if global_value else None)
-    assert [s['Organism'] for s in config['samples'].values()]==['homo_sapiens__mus_musculus']*3
+    assert [s['Organism'] for s in read_samples(work / "samples.tsv").values()]==['Human__Mouse']*3
 
 
 @pytest.mark.parametrize('workflow',['metagenome','rnaseq'])
@@ -116,7 +131,6 @@ def test_established_community_label_is_not_a_species_reference(tmp_path,workflo
     else:
         assert result.returncode==0,result.stdout+result.stderr
         config=yaml.safe_load((work/'config.yaml').read_text())
-        pep=yaml.safe_load((work/'pep/pep_config.yaml').read_text())
-        assert config['organism']==pep['organism']=='metagenome'
+        assert config['organism']=='metagenome'
         assert config['workflow']=='metagenome'
         assert config['libprep_selection']['sha256']

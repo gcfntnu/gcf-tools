@@ -119,6 +119,6 @@ RunInfo when Stats is absent) and
 records it separately as `run_read_geometry`; the workflow-facing
 `read_geometry` is the effective project layout. Without the additive option or
 project-pair derivation, legacy Stats selection remains unchanged. Both layouts and the
-selected snapshot/entry are included in generated configuration, PEP and analysis
+selected snapshot/entry are included in generated configuration and analysis
 summary. A different kit name alone does not imply a different demultiplexer
 pass; BFQ owns compatible backend/settings reconciliation and execution.

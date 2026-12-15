@@ -58,7 +58,7 @@ def main():
         (cwd / "command.log").write_text(result.stdout + result.stderr)
         if result.returncode:
             raise RuntimeError(name + ": " + result.stderr)
-        assert (cwd / "config.yaml").is_file() and (cwd / "pep/pep_config.yaml").is_file()
+        assert (cwd / "config.yaml").is_file() and (cwd / "samples.tsv").is_file()
         print("Historical initialization passed: " + name)
 
 

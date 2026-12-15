@@ -11,16 +11,18 @@ import yaml
 # Ship the reviewed workflow policy with the validator for offline intake.
 _policy = json.loads(Path(__file__).with_name("project-config-policy.json").read_bytes())
 _GENERATED = {
-    "project_id", "src_project_id", "project_notes", "samples", "wells", "descriptors",
-    "metadata_inputs", "samplesheet_options", "organism_inventory", "libprep_selection",
+    "project_format", "project_id", "src_project_id", "project_notes", "samples", "wells", "descriptors",
+    "metadata_inputs", "samplesheet_options", "libprep_selection",
     "machine", "organism", "multiple_flowcells", "read_geometry", "run_read_geometry",
     "libprepkit", "libprep_name", "reads", "read_orientation", "delta_readlen",
     "library_layout", "library_selection", "library_source", "library_strategy", "library_strand",
     "experiment_title", "experiment_summary", "experiment_principal_inverstigator",
     "experiment_contributor", "quant.batch.name",
 }
+# Keep retired keys reserved so a sheet cannot reintroduce them.
+_RETIRED = {"organism_inventory"}
 _PROTECTED = tuple(sorted(tuple(name.split(".")) for name in
-                          _GENERATED | set(_policy["leaves"]) | set(_policy["branches"])))
+                          _GENERATED | _RETIRED | set(_policy["leaves"]) | set(_policy["branches"])))
 _SCALAR_TAGS = {"tag:yaml.org,2002:" + name for name in ("str", "bool", "int", "float", "null")}
 
 
